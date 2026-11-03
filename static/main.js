@@ -126,6 +126,47 @@ const MOON_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" s
                 }
             });
         }
+
+        // 页面任意处粘贴 / 拖入链接，都填进链接框并解析
+        function takeUrl(text) {
+            const m = (text || '').match(/https?:\/\/\S+/);
+            if (!m || !urlInput) return false;
+            urlInput.value = m[0];
+            updateClearBtn();
+            urlInput.focus();
+            fetchVideoInfo(m[0]);
+            return true;
+        }
+
+        document.addEventListener('paste', (e) => {
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+            const text = e.clipboardData && e.clipboardData.getData('text');
+            if (takeUrl(text)) e.preventDefault();
+        });
+
+        let dragDepth = 0;
+        const hasText = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).some(x => x === 'text/uri-list' || x === 'text/plain');
+        document.addEventListener('dragenter', (e) => {
+            if (!hasText(e)) return;
+            dragDepth++;
+            document.body.classList.add('is-dragging');
+        });
+        document.addEventListener('dragleave', () => {
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (!dragDepth) document.body.classList.remove('is-dragging');
+        });
+        document.addEventListener('dragover', (e) => {
+            if (hasText(e)) e.preventDefault();
+        });
+        document.addEventListener('drop', (e) => {
+            dragDepth = 0;
+            document.body.classList.remove('is-dragging');
+            if (!hasText(e)) return;
+            e.preventDefault();
+            const text = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
+            if (!takeUrl(text)) window.showToast('没有在拖入的内容里找到链接', 'warning');
+        });
     }
 
     document.addEventListener('DOMContentLoaded', () => {

@@ -11,7 +11,7 @@
 <body>
     <header class="topbar">
         <div class="brand">
-            <img src="/static/video_downloader_logo.svg" class="brand-logo" alt="" width="22" height="22">
+            <img src="/static/video_downloader_logo.svg" class="brand-logo" alt="" width="32" height="32">
             <span class="brand-name">Universal Media Downloader</span>
             <span class="brand-version">{{ ui_version }}</span>
         </div>
@@ -40,7 +40,7 @@
                 </div>
                 <button type="button" id="pasteUrlBtn" class="btn btn-secondary paste-btn" title="读取剪贴板中的链接并解析">粘贴</button>
             </div>
-            <p class="input-help">支持 YouTube、Bilibili、抖音、X、TikTok 等上千个网站</p>
+            <p class="input-help">支持 YouTube、Bilibili、抖音、X、TikTok 等上千个网站。在页面任意处按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，或把链接拖进来</p>
 
             <div id="error-message" class="error-banner" role="alert"></div>
 
@@ -165,8 +165,10 @@
             </div>
 
             <ul id="queueList" class="queue-list" aria-live="polite"></ul>
+            <p class="queue-tail">继续粘贴链接，新的任务会自动排进队列，最多同时下载两个</p>
             <div id="queueEmpty" class="queue-empty">
-                <p>还没有下载任务</p>
+                <img src="/static/video_downloader_logo.svg" class="queue-empty-logo" alt="" width="64" height="64">
+                <p class="queue-empty-title">还没有下载任务</p>
                 <p class="queue-empty-sub">在左边粘贴链接，点“下载”后会出现在这里。可以连续添加多个，最多同时下载两个。</p>
             </div>
 
