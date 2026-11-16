@@ -99,12 +99,12 @@
                 </div>
 
                 <div class="field subtitle-section" id="subtitleSection">
-                    <label for="subtitles" id="subtitlesLabel" class="field-label">字幕</label>
+                    <label for="subtitles" id="subtitlesLabel" class="field-label">字幕 <span id="subtitleBadge" class="subtitle-badge" aria-live="polite"></span></label>
                     <div class="subtitle-row">
                         <select id="subtitles">
-                            <option value="">无字幕</option>
+                            <option value="">粘贴链接后自动检测字幕</option>
                         </select>
-                        <button class="link-btn subtitle-btn" onclick="downloadSubtitles()">只下载字幕</button>
+                        <button type="button" class="link-btn subtitle-btn" id="downloadSubtitleBtn" onclick="downloadSubtitles()" disabled title="请先粘贴并解析包含字幕的视频链接">只下载字幕</button>
                     </div>
                 </div>
 

@@ -537,6 +537,7 @@ def _probe_info(manager: Any, task: Task) -> Dict[str, Any]:
     is_missav = 'missav' in lower_url
     is_twitter = 'twitter.com' in lower_url or 'x.com' in lower_url
     is_youtube = 'youtube.com' in lower_url or 'youtu.be' in lower_url
+    is_bbc = 'bbc.co.uk' in lower_url or 'bbc.com' in lower_url
 
     if proxy_url:
         if _is_proxy_alive(proxy_url):
@@ -614,7 +615,7 @@ def _probe_info(manager: Any, task: Task) -> Dict[str, Any]:
             logger.info("[PROBE] 未使用 cookies (无可用站点 cookies)")
 
     if fast_info:
-        timeout_probe = 20 if not is_missav else 45
+        timeout_probe = 60 if is_bbc else (45 if is_missav else 20)
     else:
         timeout_probe = PROBE_TIMEOUT_TWITTER if is_twitter else (PROBE_TIMEOUT_MISSAV if is_missav else PROBE_TIMEOUT_DEFAULT)
 
@@ -738,7 +739,10 @@ def _execute_subtitle_download(manager: Any, task: Task, base_template: str):
     except ImportError:
         proxy_url = os.environ.get('LUMINA_PROXY') or os.environ.get('UMD_PROXY', '')
     if proxy_url:
-        args += ['--proxy', proxy_url]
+        if _is_proxy_alive(proxy_url):
+            args += ['--proxy', proxy_url]
+        else:
+            logger.warning(f"[THUMBNAIL] 本地代理 {proxy_url} 无法连接，自动跳过直连")
 
     if task.subtitles:
         args += ['--write-subs', '--sub-langs', ','.join(task.subtitles)]
@@ -806,7 +810,10 @@ def _execute_thumbnail_download(manager: Any, task: Task, base_template: str):
     except ImportError:
         proxy_url = os.environ.get('LUMINA_PROXY') or os.environ.get('UMD_PROXY', '')
     if proxy_url:
-        args += ['--proxy', proxy_url]
+        if _is_proxy_alive(proxy_url):
+            args += ['--proxy', proxy_url]
+        else:
+            logger.warning(f"[THUMBNAIL] 本地代理 {proxy_url} 无法连接，自动跳过直连")
     if task.geo_bypass:
         args.append('--geo-bypass')
 

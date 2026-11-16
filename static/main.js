@@ -408,7 +408,7 @@ async function fetchVideoInfo(url) {
 
         // 更新字幕选项
         try {
-            updateSubtitleOptions(data.subtitles || [], data.auto_subtitles || []);
+            updateSubtitleOptions(data.subtitles || [], data.auto_subtitles || data.automatic_captions || []);
         } catch (e) {
             console.error('updateSubtitleOptions 出错:', e);
             stepError += 'updateSubtitleOptions: ' + e.message + '; ';
@@ -761,43 +761,102 @@ function toggleLogVisibility() {
     }
 }
 
+function _normalizeSubtitleList(raw) {
+    if (!raw) return [];
+    if (Array.isArray(raw)) {
+        return raw.filter(s => s && s.lang).map(s => ({ lang: s.lang, name: s.name || '' }));
+    }
+    if (typeof raw === 'object') {
+        return Object.keys(raw)
+            .filter(lang => lang && lang !== 'live_chat')
+            .map(lang => {
+                const items = raw[lang];
+                const firstName = Array.isArray(items) && items[0] && items[0].name ? items[0].name : '';
+                return { lang, name: firstName };
+            });
+    }
+    return [];
+}
+
+function _syncSubtitleButtonState() {
+    const subtitleSelect = document.getElementById('subtitles');
+    const btn = document.getElementById('downloadSubtitleBtn') || document.querySelector('.subtitle-btn');
+    if (!btn || !subtitleSelect) return;
+    const hasSelection = Boolean(subtitleSelect.value);
+    btn.disabled = !hasSelection;
+    btn.title = hasSelection ? '仅下载当前选中的字幕文件 (.srt)' : '请先解析包含字幕的视频并选择语言';
+}
+
 function updateSubtitleOptions(subtitles, autoSubtitles) {
     const subtitleSelect = document.getElementById('subtitles');
     const subtitlesLabel = document.getElementById('subtitlesLabel');
-    const hasSubtitles = (subtitles && subtitles.length > 0) || (autoSubtitles && autoSubtitles.length > 0);
+    const subtitleBadge = document.getElementById('subtitleBadge');
+    const manualList = _normalizeSubtitleList(subtitles);
+    const autoList = _normalizeSubtitleList(autoSubtitles);
+    const totalCount = manualList.length + autoList.length;
+    const hasSubtitles = totalCount > 0;
 
     // 重置UI状态
     subtitleSelect.innerHTML = '';
-    subtitlesLabel.style.color = ''; // 恢复默认颜色
+    if (subtitlesLabel) subtitlesLabel.style.color = '';
 
-    if (hasSubtitles) {
-        // 有可用字幕，高亮标签并更新默认文本
-        subtitlesLabel.style.color = 'var(--accent)';
-        subtitleSelect.innerHTML = '<option value="">有可用字幕</option>';
-    } else {
-        // 没有字幕
-        subtitleSelect.innerHTML = '<option value="">无字幕</option>';
+    if (subtitleBadge) {
+        subtitleBadge.className = 'subtitle-badge is-visible' + (hasSubtitles ? '' : ' is-empty');
+        subtitleBadge.textContent = hasSubtitles ? `已检测到 ${totalCount} 种字幕` : '暂无可用字幕';
     }
+
+    if (!hasSubtitles) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '该视频暂无可用字幕';
+        subtitleSelect.appendChild(emptyOpt);
+        _syncSubtitleButtonState();
+        return;
+    }
+
+    if (subtitlesLabel) subtitlesLabel.style.color = 'var(--accent)';
+
+    const formatLabel = (sub, tag) => {
+        const namePart = sub.name && sub.name !== sub.lang ? ` · ${sub.name}` : '';
+        return `${sub.lang}${namePart} (${tag})`;
+    };
 
     // 填充人工字幕
-    if (Array.isArray(subtitles)) {
-        subtitles.forEach(sub => {
-            const opt = document.createElement('option');
-            opt.value = sub.lang;
-            opt.textContent = `${sub.lang} (人工)`;
-            subtitleSelect.appendChild(opt);
-        });
-    }
+    manualList.forEach(sub => {
+        const opt = document.createElement('option');
+        opt.value = sub.lang;
+        opt.textContent = formatLabel(sub, '官方/人工');
+        subtitleSelect.appendChild(opt);
+    });
 
     // 填充自动字幕
-    if (Array.isArray(autoSubtitles)) {
-        autoSubtitles.forEach(sub => {
-            const opt = document.createElement('option');
-            opt.value = sub.lang;
-            opt.textContent = `${sub.lang} (自动)`;
-            subtitleSelect.appendChild(opt);
-        });
+    autoList.forEach(sub => {
+        const opt = document.createElement('option');
+        opt.value = sub.lang;
+        opt.textContent = formatLabel(sub, '自动生成');
+        subtitleSelect.appendChild(opt);
+    });
+
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = '不下载字幕';
+    subtitleSelect.appendChild(noneOpt);
+
+    // 默认选中最佳字幕语言（优先英文/中文或首个官方字幕），方便一键下载
+    const preferredOrder = ['en', 'en-GB', 'en-US', 'zh', 'zh-Hans', 'zh-CN', 'zh-Hant'];
+    const allSubs = manualList.concat(autoList);
+    let defaultLang = manualList.length > 0 ? manualList[0].lang : allSubs[0].lang;
+    for (const pref of preferredOrder) {
+        const match = manualList.find(s => s.lang.toLowerCase() === pref.toLowerCase())
+            || allSubs.find(s => s.lang.toLowerCase() === pref.toLowerCase());
+        if (match) {
+            defaultLang = match.lang;
+            break;
+        }
     }
+    subtitleSelect.value = defaultLang;
+    subtitleSelect.onchange = _syncSubtitleButtonState;
+    _syncSubtitleButtonState();
 }
 
 function showVideoSections() {
@@ -826,7 +885,13 @@ function hideVideoSections() {
     // 重置字幕选项
     const subtitleSelect = document.getElementById('subtitles');
     if (subtitleSelect) {
-        subtitleSelect.innerHTML = '<option value="">无字幕</option>';
+        subtitleSelect.innerHTML = '<option value="">粘贴链接后自动检测字幕</option>';
+    }
+
+    const subtitleBadge = document.getElementById('subtitleBadge');
+    if (subtitleBadge) {
+        subtitleBadge.className = 'subtitle-badge';
+        subtitleBadge.textContent = '';
     }
 
     // 重置字幕标签颜色
@@ -834,6 +899,7 @@ function hideVideoSections() {
     if (subtitlesLabel) {
         subtitlesLabel.style.color = '';
     }
+    _syncSubtitleButtonState();
 }
 
 function mapQualityForBackend(raw) {
