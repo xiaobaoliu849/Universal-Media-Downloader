@@ -1,43 +1,62 @@
 @echo off
-echo 开始打包Universal Media Downloader...
+chcp 65001 >nul
+echo Starting Universal Media Downloader build...
 echo.
 
-REM 检查是否安装了 PyInstaller
-python -c "import PyInstaller" 2>nul
-if errorlevel 1 (
-    echo 正在安装 PyInstaller...
-    pip install PyInstaller
-    echo.
+REM Close any running instance so dist\Universal Media Downloader.exe is not locked
+taskkill /F /IM "Universal Media Downloader.exe" >nul 2>&1
+
+REM Prefer dedicated .venv-build if present
+set "PYI_CMD=pyinstaller"
+if exist ".venv-build\Scripts\pyinstaller.exe" (
+    set "PYI_CMD=.venv-build\Scripts\pyinstaller.exe"
+) else if exist ".venv\Scripts\pyinstaller.exe" (
+    set "PYI_CMD=.venv\Scripts\pyinstaller.exe"
 )
 
-REM 清理之前的构建文件
+if "%PYI_CMD%"=="pyinstaller" (
+    python -c "import PyInstaller" 2>nul
+    if errorlevel 1 (
+        echo Installing PyInstaller...
+        pip install PyInstaller
+        echo.
+    )
+)
+
+REM Clean previous build artifacts
 if exist "build" rmdir /s /q "build"
 if exist "dist" rmdir /s /q "dist"
-echo 已清理旧的构建文件
+echo Cleaned previous build files.
 
-REM 开始打包
-echo 正在打包应用程序...
-pyinstaller build_app.spec
+REM Build application
+echo Building with %PYI_CMD% ...
+"%PYI_CMD%" --noconfirm --clean build_app.spec
+if errorlevel 1 (
+    echo.
+    echo ========================================
+    echo Build FAILED! Please check the error output above.
+    echo ========================================
+    pause
+    exit /b 1
+)
 
-REM 检查打包结果
 if exist "dist\Universal Media Downloader\Universal Media Downloader.exe" (
     echo.
     echo ========================================
-    echo 打包成功！
-    echo 可执行文件位置: dist\Universal Media Downloader\Universal Media Downloader.exe
+    echo Build SUCCEEDED!
+    echo Output: dist\Universal Media Downloader\Universal Media Downloader.exe
     echo ========================================
     echo.
-    
-    REM 询问是否打开文件夹
-    set /p choice="是否打开输出文件夹? (y/n): "
+    set /p choice="Open output folder? (y/n): "
     if /i "%choice%"=="y" (
         start "" "dist\Universal Media Downloader"
     )
 ) else (
     echo.
     echo ========================================
-    echo 打包失败！请检查错误信息。
+    echo Build FAILED! Executable not found.
     echo ========================================
+    exit /b 1
 )
 
 pause

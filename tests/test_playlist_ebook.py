@@ -144,6 +144,30 @@ class TestFlaskPlaylistApi(unittest.TestCase):
         self.assertEqual(first["season"], 1)
         self.assertEqual(first["episode"], 1)
 
+    def test_live_bbc_single_episode_subtitles_and_series_url(self):
+        import app as app_module
+        from service.tasks.downloader import detect_bbc_series_url
+
+        self.assertIsNone(detect_bbc_series_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        self.assertEqual(
+            detect_bbc_series_url("https://www.bbc.co.uk/iplayer/episode/p0dvdvxd"),
+            "https://www.bbc.co.uk/iplayer/episodes/p0dvdttj/the-gold",
+        )
+
+        client = app_module.app.test_client()
+        resp = client.post(
+            "/api/info",
+            json={"url": "https://www.bbc.co.uk/iplayer/episode/p0dvdvxd"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertFalse(data.get("is_playlist", False))
+        self.assertIn("en", data.get("subtitles") or {})
+        self.assertEqual(
+            data.get("series_url"),
+            "https://www.bbc.co.uk/iplayer/episodes/p0dvdttj/the-gold",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
