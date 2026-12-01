@@ -455,6 +455,20 @@ def _with_plugin_dir_args(args: List[str]) -> List[str]:
         return args
     return [args[0], '--plugin-dirs', plugin_dir, *args[1:]]
 
+def _get_task_download_dir(manager: Any, task: Task) -> str:
+    """Resolve effective output directory for a task, honoring optional output_subdir."""
+    base_dir = manager.download_dir
+    subdir = getattr(task, 'output_subdir', None)
+    if subdir:
+        parts = [_safe_filename(p) for p in re.split(r'[/\\]+', str(subdir)) if p and p not in ('.', '..')]
+        parts = [p for p in parts if p]
+        if parts:
+            target = os.path.join(base_dir, *parts)
+            os.makedirs(target, exist_ok=True)
+            return target
+    return base_dir
+
+
 def execute_download(manager: Any, task: Task):
     """Core download logic extracted from tasks.py with full parity"""
     task.attempts += 1
@@ -736,7 +750,8 @@ def _probe_info(manager: Any, task: Task) -> Dict[str, Any]:
 def _execute_subtitle_download(manager: Any, task: Task, base_template: str):
     resolved_url = _normalize_missav_url_by_cookie(task.url, _select_cookie_file(task.url, manager.cookies_file))
     selected_cookie_file = _select_cookie_file(resolved_url, manager.cookies_file)
-    out_base = os.path.join(manager.download_dir, f"{base_template}")
+    target_dir = _get_task_download_dir(manager, task)
+    out_base = os.path.join(target_dir, f"{base_template}")
     args = [manager.ytdlp_path, '--no-warnings', '--no-check-certificate', '--newline', '--ignore-errors',
             '--skip-download', '--convert-subs', 'srt', '-o', out_base]
     args = _with_plugin_dir_args(args)
@@ -789,9 +804,9 @@ def _execute_subtitle_download(manager: Any, task: Task, base_template: str):
         raise RuntimeError(f"字幕下载失败 (exit={proc.returncode})")
 
     chosen = None
-    for fname in os.listdir(manager.download_dir):
+    for fname in os.listdir(target_dir):
         if fname.startswith(os.path.basename(base_template)) and fname.endswith('.srt'):
-            chosen = os.path.join(manager.download_dir, fname)
+            chosen = os.path.join(target_dir, fname)
             break
     if not chosen:
         raise RuntimeError('找不到生成的字幕文件')
@@ -807,7 +822,8 @@ def _execute_subtitle_download(manager: Any, task: Task, base_template: str):
 def _execute_thumbnail_download(manager: Any, task: Task, base_template: str):
     resolved_url = _normalize_missav_url_by_cookie(task.url, _select_cookie_file(task.url, manager.cookies_file))
     selected_cookie_file = _select_cookie_file(resolved_url, manager.cookies_file)
-    out_base = os.path.join(manager.download_dir, f"{base_template}.%(ext)s")
+    target_dir = _get_task_download_dir(manager, task)
+    out_base = os.path.join(target_dir, f"{base_template}.%(ext)s")
     args = [manager.ytdlp_path, '--no-warnings', '--no-check-certificate', '--newline', '--ignore-errors',
             '--skip-download', '--write-thumbnail', '--convert-thumbnails', 'jpg', '-o', out_base]
     args = _with_plugin_dir_args(args)
@@ -856,9 +872,9 @@ def _execute_thumbnail_download(manager: Any, task: Task, base_template: str):
         raise RuntimeError(f"封面下载失败 (exit={proc.returncode})")
 
     chosen = None
-    for fname in os.listdir(manager.download_dir):
+    for fname in os.listdir(target_dir):
         if fname.startswith(os.path.basename(base_template)) and fname.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
-            chosen = os.path.join(manager.download_dir, fname)
+            chosen = os.path.join(target_dir, fname)
             break
     task.file_path = chosen
     manager._update_task(task, status='finished', progress=100.0, stage=None)
@@ -1235,7 +1251,8 @@ def _execute_media_download(manager: Any, task: Task, base_template: str):
     else:
         forced_container = None
 
-    out_path_template = os.path.join(manager.download_dir, f"{base_template}.%(ext)s")
+    target_dir = _get_task_download_dir(manager, task)
+    out_path_template = os.path.join(target_dir, f"{base_template}.%(ext)s")
     task.file_path = out_path_template
 
     direct_selector = None
@@ -1820,8 +1837,9 @@ def _is_temp_file(fname: str) -> bool:
     return low.endswith(_TEMP_SUFFIXES) or re.search(r"\.part-frag\d+", low) is not None
 
 def _check_partial_success(manager: Any, task: Task, base_template: str):
+    target_dir = _get_task_download_dir(manager, task)
     base_name_tmp = os.path.basename(base_template)
-    for fname in os.listdir(manager.download_dir):
+    for fname in os.listdir(target_dir):
         if not fname.startswith(base_name_tmp + '.'): continue
         if re.search(r"\.f\d+\.", fname): continue
         if '%(ext)s' in fname: continue
@@ -1830,7 +1848,7 @@ def _check_partial_success(manager: Any, task: Task, base_template: str):
         ext = os.path.splitext(fname)[1].lower()
         if task.mode == 'audio_only' and ext not in ('.m4a', '.mp3', '.opus', '.aac', '.ogg', '.wav', '.flac', '.webm'):
             continue
-        fullp = os.path.join(manager.download_dir, fname)
+        fullp = os.path.join(target_dir, fname)
         if os.path.isfile(fullp) and os.path.getsize(fullp) > 100 * 1024:
             task.log.append('[partial-ok] 发现已生成合并文件且大小正常')
             task.file_path = fullp
@@ -1840,16 +1858,17 @@ def _check_partial_success(manager: Any, task: Task, base_template: str):
 def _finalize_download(manager: Any, task: Task, base_template: str, mode: str):
     """Complete download finalization with file resolution, renaming, and meta generation"""
     # Resolve actual file path
+    target_dir = _get_task_download_dir(manager, task)
     base_name = os.path.basename(base_template)
     merged_candidate: Optional[str] = None
     component_files: List[str] = []
     comp_re = re.compile(rf"^{re.escape(base_name)}\.f(\d+)\.")
-    for fname in os.listdir(manager.download_dir):
+    for fname in os.listdir(target_dir):
         if not fname.startswith(base_name + '.') or '%(ext)s' in fname:
             continue
         if _is_temp_file(fname):
             continue
-        fullp = os.path.join(manager.download_dir, fname)
+        fullp = os.path.join(target_dir, fname)
         if comp_re.search(fname):
             component_files.append(fullp)
         else:
@@ -1896,7 +1915,7 @@ def _finalize_download(manager: Any, task: Task, base_template: str, mode: str):
             if not re.search(r"_(\d{3,4})p$", root_name):
                 new_root = f"{root_name}_{height_val}p"
                 new_name = new_root + ext
-                new_path = os.path.join(manager.download_dir, new_name)
+                new_path = os.path.join(target_dir, new_name)
                 try:
                     if not os.path.exists(new_path):
                         os.rename(original_path, new_path)
@@ -2053,8 +2072,9 @@ def _component_merge(manager: Any, task: Task, base_template: str, components: L
             return False
 
         # Build merge command
+        target_dir = _get_task_download_dir(manager, task)
         base_name = os.path.basename(base_template)
-        merged_out = os.path.join(manager.download_dir, f"{base_name}.mkv")
+        merged_out = os.path.join(target_dir, f"{base_name}.mkv")
         merge_cmd = [
             ffmpeg_bin, '-y',
             '-i', vfile,
@@ -2118,8 +2138,9 @@ def _audio_fallback(manager: Any, task: Task, base_template: str) -> bool:
             return False
 
         # Build audio download args
+        target_dir = _get_task_download_dir(manager, task)
         base_name = os.path.basename(base_template)
-        audio_template = os.path.join(manager.download_dir, f"{base_name}.audio.%(ext)s")
+        audio_template = os.path.join(target_dir, f"{base_name}.audio.%(ext)s")
         audio_args = [
             manager.ytdlp_path, '-f', 'bestaudio/best',
             '--no-warnings', '--no-check-certificate', '--newline', '--ignore-errors',
@@ -2194,9 +2215,9 @@ def _audio_fallback(manager: Any, task: Task, base_template: str) -> bool:
 
         # Find audio file
         audio_file = None
-        for fname in os.listdir(manager.download_dir):
+        for fname in os.listdir(target_dir):
             if fname.startswith(base_name + '.audio.'):
-                audio_file = os.path.join(manager.download_dir, fname)
+                audio_file = os.path.join(target_dir, fname)
                 break
 
         if not audio_file:
@@ -2204,7 +2225,7 @@ def _audio_fallback(manager: Any, task: Task, base_template: str) -> bool:
             return False
 
         # Merge with ffmpeg
-        merged_out = os.path.join(manager.download_dir, f"{base_name}.mkv")
+        merged_out = os.path.join(target_dir, f"{base_name}.mkv")
         if os.path.abspath(merged_out) == os.path.abspath(source_video):
             merged_out = source_video + '.mkv'
 

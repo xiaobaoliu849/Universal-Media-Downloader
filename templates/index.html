@@ -40,7 +40,7 @@
                 </div>
                 <button type="button" id="pasteUrlBtn" class="btn btn-secondary paste-btn" title="读取剪贴板中的链接并解析">粘贴</button>
             </div>
-            <p class="input-help">支持 YouTube、BBC iPlayer（整季字幕转 EPUB）、Bilibili、抖音、X 等上千个网站。按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴或拖入链接</p>
+            <p class="input-help">支持 YouTube、BBC iPlayer（整季视频 / 音频 / 字幕转 EPUB）、Bilibili、抖音、X 等上千个网站。按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴或拖入链接</p>
 
             <div id="probeStatusBanner" class="probe-status-banner" style="display: none;" role="status" aria-live="polite">
                 <span class="probe-spinner" aria-hidden="true"></span>
@@ -70,14 +70,14 @@
                 </div>
                 <div id="seriesSwitchBar" class="series-switch-bar" style="display: none;">
                     <div class="series-switch-info">
-                        <span class="series-switch-badge">📚 剧集字幕转 EPUB</span>
-                        <span class="series-switch-text">检测到该视频属于一部剧集，可一键加载整季分集并批量生成电子书</span>
+                        <span class="series-switch-badge">📚 整季剧集批量下载</span>
+                        <span class="series-switch-text">检测到该视频属于一部剧集，可一键加载整季分集，批量下载视频、音频或字幕转 EPUB</span>
                     </div>
                     <button type="button" id="seriesSwitchBtn" class="btn btn-primary series-switch-btn">查看整季剧集 →</button>
                 </div>
             </section>
 
-            <section class="playlist-ebook-section" id="playlistEbookSection" style="display: none;" aria-label="剧集字幕转电子书">
+            <section class="playlist-ebook-section" id="playlistEbookSection" style="display: none;" aria-label="剧集批量下载">
                 <div class="playlist-head">
                     <span class="playlist-badge">剧集 / 播放列表</span>
                     <span id="playlistSelectedCount" class="playlist-count">已选 0 集</span>
@@ -85,7 +85,47 @@
                 <div id="playlistSeasonChips" class="playlist-chips"></div>
                 <div id="playlistEpisodeList" class="playlist-episodes"></div>
                 <div class="playlist-controls">
-                    <div class="playlist-ctrl-row">
+                    <div class="playlist-mode-group">
+                        <span class="playlist-ctrl-label">下载内容</span>
+                        <div class="segmented playlist-segmented" role="radiogroup" aria-label="批量下载内容">
+                            <div class="radio-option">
+                                <input type="radio" id="plModeMerged" name="playlistMode" value="merged" checked>
+                                <label for="plModeMerged">视频 + 音频</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" id="plModeAudio" name="playlistMode" value="audio_only">
+                                <label for="plModeAudio">仅音频</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" id="plModeVideo" name="playlistMode" value="video_only">
+                                <label for="plModeVideo">仅视频</label>
+                            </div>
+                            <div class="radio-option">
+                                <input type="radio" id="plModeEbook" name="playlistMode" value="subtitle_ebook">
+                                <label for="plModeEbook">字幕电子书</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="playlistQualityRow" class="playlist-ctrl-row">
+                        <label for="playlistQuality" class="playlist-ctrl-label">清晰度</label>
+                        <select id="playlistQuality" class="playlist-select">
+                            <option value="best" selected>自动最高 (推荐)</option>
+                            <option value="height<=1080">1080p</option>
+                            <option value="height<=720">720p</option>
+                            <option value="height<=480">480p</option>
+                        </select>
+                    </div>
+
+                    <div id="playlistMediaExtraRow" class="playlist-ctrl-row playlist-format-row">
+                        <span class="playlist-ctrl-label">附加选项</span>
+                        <label class="playlist-check"><input type="checkbox" id="playlistAlsoAudio"> 同时另存纯音频 <small>(audio 子目录)</small></label>
+                        <label class="playlist-check"><input type="checkbox" id="playlistWithSubs"> 同时下载字幕</label>
+                    </div>
+
+                    <p id="playlistAudioHint" class="playlist-hint" style="display: none;">将批量提取所选分集的最高品质音频，并归档到剧集同名子文件夹。</p>
+
+                    <div id="playlistSubLangRow" class="playlist-ctrl-row" style="display: none;">
                         <label for="playlistSubLang" class="playlist-ctrl-label">字幕语言</label>
                         <select id="playlistSubLang" class="playlist-select">
                             <option value="en.*" selected>英语 (en.*)</option>
@@ -94,15 +134,16 @@
                             <option value="all">全部可用字幕</option>
                         </select>
                     </div>
-                    <div class="playlist-ctrl-row playlist-format-row">
+
+                    <div id="playlistEbookFormatRow" class="playlist-ctrl-row playlist-format-row" style="display: none;">
                         <span class="playlist-ctrl-label">输出格式</span>
                         <label class="playlist-check"><input type="checkbox" id="ebookFmtEpub" checked> EPUB <small>(微信读书推荐)</small></label>
                         <label class="playlist-check"><input type="checkbox" id="ebookFmtMd"> Markdown <small>(.md)</small></label>
                         <label class="playlist-check"><input type="checkbox" id="playlistAutoSubs"> 包含自动字幕</label>
                     </div>
                 </div>
-                <button type="button" class="btn btn-primary playlist-action-btn" id="playlistEbookBtn" onclick="startPlaylistEbookDownload()">
-                    <span class="btn-label">批量下载字幕并生成电子书</span>
+                <button type="button" class="btn btn-primary playlist-action-btn" id="playlistEbookBtn" onclick="startPlaylistDownload()">
+                    <span class="btn-label">批量下载所选分集（视频 + 音频）</span>
                 </button>
             </section>
 

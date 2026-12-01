@@ -48,6 +48,7 @@ class Task:
     playlist_items: List[Dict[str, Any]] = field(default_factory=list)
     ebook_formats: List[str] = field(default_factory=list)
     ebook_title: Optional[str] = None
+    output_subdir: Optional[str] = None
     
     # 资源元数据 (Video Info)
     title: Optional[str] = None

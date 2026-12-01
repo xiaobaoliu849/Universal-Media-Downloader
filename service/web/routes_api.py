@@ -426,15 +426,33 @@ def last_finished_file():
 def reveal_file():
     data = _safe_get_json(request)
     name = data.get('name')
-    if not name: return jsonify({'success': False, 'error': 'no name'})
+    raw_path = data.get('path')
+    if not name and not raw_path:
+        return jsonify({'success': False, 'error': 'no name'})
     
     import subprocess
     from service.tasks.manager import get_task_manager
     tm = get_task_manager()
     if not tm: return jsonify({'success': False, 'error': 'not initialized'})
     
-    target_path = os.path.join(tm.download_dir, name)
-    if os.path.exists(target_path):
+    abs_dl_dir = os.path.abspath(tm.download_dir)
+    target_path = None
+    if raw_path:
+        cand = os.path.abspath(raw_path)
+        try:
+            if os.path.commonpath([abs_dl_dir, cand]) == abs_dl_dir and os.path.exists(cand):
+                target_path = cand
+        except ValueError:
+            target_path = None
+    if not target_path and name:
+        cand = os.path.abspath(os.path.join(abs_dl_dir, name))
+        try:
+            if os.path.commonpath([abs_dl_dir, cand]) == abs_dl_dir and os.path.exists(cand):
+                target_path = cand
+        except ValueError:
+            target_path = None
+
+    if target_path and os.path.exists(target_path):
         try:
             norm_target = os.path.normpath(target_path)
             creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
@@ -654,6 +672,113 @@ def api_playlist_ebook():
         skip_probe=True,
     )
     return jsonify({'task_id': task.id, 'task': task.to_dict()})
+
+
+@api_bp.route('/playlist_download', methods=['POST'])
+def api_playlist_download():
+    """批量将剧集 / 播放列表中所选分集加入下载队列（支持视频+音频、仅音频、仅视频，以及同时另存纯音频）"""
+    tm = get_task_manager()
+    if not tm:
+        return jsonify({'error': 'Task manager not initialized'}), 500
+
+    data = _safe_get_json(request)
+    items = data.get('items') or []
+    if not isinstance(items, list) or len(items) == 0:
+        return jsonify({'error': '请至少选择 1 集再开始下载'}), 400
+
+    raw_mode = str(data.get('mode') or 'merged').strip().lower()
+    mode_map = {
+        'merged': 'merged',
+        'video_audio': 'merged',
+        'video': 'video_only',
+        'video_only': 'video_only',
+        'audio': 'audio_only',
+        'audio_only': 'audio_only',
+    }
+    if raw_mode not in mode_map:
+        return jsonify({'error': f'不支持的批量下载模式: {raw_mode}'}), 400
+    mode = mode_map[raw_mode]
+
+    quality = str(data.get('quality') or 'best').strip() or 'best'
+    also_audio = bool(data.get('also_audio', False)) and mode != 'audio_only'
+    series_title = (data.get('title') or 'Playlist').strip()
+    uploader = (data.get('uploader') or '').strip() or None
+    series_thumb = data.get('thumbnail') or None
+
+    raw_sub_langs = data.get('sub_langs')
+    sub_langs = []
+    if isinstance(raw_sub_langs, str):
+        sub_langs = [s.strip() for s in raw_sub_langs.split(',') if s.strip()]
+    elif isinstance(raw_sub_langs, list):
+        sub_langs = [str(s).strip() for s in raw_sub_langs if str(s).strip()]
+    auto_subtitles = bool(data.get('auto_subtitles', False))
+
+    from service.tasks.downloader import _safe_filename
+    series_folder = _safe_filename(series_title) or 'Playlist'
+    audio_subdir = f"{series_folder}/audio" if also_audio else series_folder
+
+    created_tasks = []
+    skipped = 0
+    for idx, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+        ep_url = _sanitize_url(item.get('url') or '')
+        if not ep_url or not validate_url(ep_url):
+            skipped += 1
+            continue
+
+        raw_ep_title = str(item.get('title') or item.get('raw_title') or f'Episode {idx}').strip()
+        season = item.get('season')
+        ep_num = item.get('episode')
+        ep_index = item.get('index') or idx
+        if season is not None and ep_num is not None:
+            ep_display_title = f"S{int(season):02d}E{int(ep_num):02d} - {raw_ep_title}"
+        else:
+            ep_display_title = f"{int(ep_index):02d} - {raw_ep_title}"
+
+        ep_id = str(item.get('id') or f'ep{idx}')
+        ep_thumb = item.get('thumbnail') or series_thumb
+
+        primary_task = tm.add_task(
+            url=ep_url,
+            mode=mode,
+            quality='best' if mode == 'audio_only' else quality,
+            title=ep_display_title,
+            uploader=uploader,
+            thumbnail=ep_thumb,
+            subtitles=sub_langs if mode != 'audio_only' else [],
+            auto_subtitles=auto_subtitles if mode != 'audio_only' else False,
+            output_subdir=series_folder,
+            skip_probe=True,
+            info_cache={'title': ep_display_title, 'id': ep_id},
+        )
+        created_tasks.append(primary_task)
+
+        if also_audio:
+            audio_task = tm.add_task(
+                url=ep_url,
+                mode='audio_only',
+                quality='best',
+                title=f"{ep_display_title} (音频)",
+                uploader=uploader,
+                thumbnail=ep_thumb,
+                output_subdir=audio_subdir,
+                skip_probe=True,
+                info_cache={'title': ep_display_title, 'id': ep_id},
+            )
+            created_tasks.append(audio_task)
+
+    if not created_tasks:
+        return jsonify({'error': '所选分集中没有有效的视频链接'}), 400
+
+    return jsonify({
+        'count': len(created_tasks),
+        'skipped': skipped,
+        'output_subdir': series_folder,
+        'task_ids': [t.id for t in created_tasks],
+        'tasks': [t.to_dict() for t in created_tasks],
+    })
 
 
 

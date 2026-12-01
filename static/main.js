@@ -90,7 +90,11 @@ const MOON_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" s
                     const val = urlInput.value.trim();
                     if (!val) return;
                     if (currentVideoInfo && lastFetchedUrl === val) {
-                        downloadMedia();
+                        if (currentVideoInfo.is_playlist) {
+                            startPlaylistDownload();
+                        } else {
+                            downloadMedia();
+                        }
                     } else {
                         fetchVideoInfo(val);
                     }
@@ -1353,7 +1357,7 @@ async function revealLastFile() {
         const post = await fetch('/api/reveal_file', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name })
+            body: JSON.stringify({ path: d.file, name: name })
         });
         const pr = await post.json();
         if (!pr.success) {
@@ -1509,7 +1513,7 @@ function renderPlaylistPanel(data) {
     // 更新标题卡片里的额外说明
     const extraNote = document.getElementById('videoExtraNote');
     if (extraNote) {
-        extraNote.textContent = `检测到剧集/播放列表，共 ${entries.length} 集，可直接批量下载字幕并生成微信读书友好 EPUB`;
+        extraNote.textContent = `检测到剧集/播放列表，共 ${entries.length} 集，可批量下载视频、音频或生成字幕电子书`;
     }
     const durationBadge = document.getElementById('durationBadge');
     if (durationBadge) {
@@ -1564,11 +1568,56 @@ function renderPlaylistPanel(data) {
         listEl.appendChild(label);
     });
 
+    updatePlaylistModeUI();
     updatePlaylistSelectedCount();
     sec.style.display = 'block';
     if (singleForm) singleForm.style.display = 'none';
     if (composeAction) composeAction.style.display = 'none';
 }
+
+function getSelectedPlaylistMode() {
+    const checked = document.querySelector('input[name="playlistMode"]:checked');
+    return checked ? checked.value : 'merged';
+}
+
+function updatePlaylistModeUI() {
+    const mode = getSelectedPlaylistMode();
+    const isEbook = mode === 'subtitle_ebook';
+    const isAudioOnly = mode === 'audio_only';
+    const isVideoMode = mode === 'merged' || mode === 'video_only';
+    const withSubs = Boolean(document.getElementById('playlistWithSubs')?.checked);
+
+    const qualityRow = document.getElementById('playlistQualityRow');
+    const extraRow = document.getElementById('playlistMediaExtraRow');
+    const audioHint = document.getElementById('playlistAudioHint');
+    const subLangRow = document.getElementById('playlistSubLangRow');
+    const ebookFmtRow = document.getElementById('playlistEbookFormatRow');
+
+    if (qualityRow) qualityRow.style.display = isVideoMode ? 'flex' : 'none';
+    if (extraRow) extraRow.style.display = isVideoMode ? 'flex' : 'none';
+    if (audioHint) audioHint.style.display = isAudioOnly ? 'block' : 'none';
+    if (subLangRow) subLangRow.style.display = (isEbook || (isVideoMode && withSubs)) ? 'flex' : 'none';
+    if (ebookFmtRow) ebookFmtRow.style.display = isEbook ? 'flex' : 'none';
+
+    updatePlaylistSelectedCount();
+}
+
+(function bindPlaylistModeEvents() {
+    const bind = () => {
+        document.querySelectorAll('input[name="playlistMode"]').forEach((r) => {
+            r.addEventListener('change', updatePlaylistModeUI);
+        });
+        const withSubsCb = document.getElementById('playlistWithSubs');
+        if (withSubsCb) withSubsCb.addEventListener('change', updatePlaylistModeUI);
+        const alsoAudioCb = document.getElementById('playlistAlsoAudio');
+        if (alsoAudioCb) alsoAudioCb.addEventListener('change', updatePlaylistSelectedCount);
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bind);
+    } else {
+        bind();
+    }
+})();
 
 function selectPlaylistSeason(mode) {
     const cbs = document.querySelectorAll('#playlistEpisodeList .playlist-ep-cb');
@@ -1595,14 +1644,28 @@ function updatePlaylistSelectedCount() {
     const btn = document.getElementById('playlistEbookBtn');
     if (btn) {
         btn.disabled = checked === 0;
+        const labelEl = btn.querySelector('.btn-label') || btn;
+        const mode = getSelectedPlaylistMode();
+        const alsoAudio = Boolean(document.getElementById('playlistAlsoAudio')?.checked);
+        const countSuffix = checked > 0 ? `（${checked} 集）` : '';
+        if (mode === 'subtitle_ebook') {
+            labelEl.textContent = `批量下载字幕并生成电子书${countSuffix}`;
+        } else if (mode === 'audio_only') {
+            labelEl.textContent = `批量下载所选音频${countSuffix}`;
+        } else if (mode === 'video_only') {
+            labelEl.textContent = alsoAudio
+                ? `批量下载纯视频 + 独立音频${countSuffix}`
+                : `批量下载所选视频（仅视频）${countSuffix}`;
+        } else {
+            labelEl.textContent = alsoAudio
+                ? `批量下载视频 + 另存纯音频${countSuffix}`
+                : `批量下载所选视频（视频 + 音频）${countSuffix}`;
+        }
     }
 }
 
-async function startPlaylistEbookDownload() {
-    if (!currentVideoInfo || !currentVideoInfo.is_playlist) {
-        window.showToast('请先粘贴剧集或播放列表链接', 'warning');
-        return;
-    }
+function _getSelectedPlaylistItems() {
+    if (!currentVideoInfo || !currentVideoInfo.is_playlist) return [];
     const entries = currentVideoInfo.entries || [];
     const cbs = document.querySelectorAll('#playlistEpisodeList .playlist-ep-cb');
     const selectedItems = [];
@@ -1614,6 +1677,75 @@ async function startPlaylistEbookDownload() {
             }
         }
     });
+    return selectedItems;
+}
+
+async function startPlaylistDownload() {
+    const mode = getSelectedPlaylistMode();
+    if (mode === 'subtitle_ebook') {
+        return startPlaylistEbookDownload();
+    }
+
+    if (!currentVideoInfo || !currentVideoInfo.is_playlist) {
+        window.showToast('请先粘贴剧集或播放列表链接', 'warning');
+        return;
+    }
+    const selectedItems = _getSelectedPlaylistItems();
+    if (selectedItems.length === 0) {
+        window.showToast('请至少选择 1 集', 'warning');
+        return;
+    }
+
+    const quality = (document.getElementById('playlistQuality')?.value || 'best').trim();
+    const alsoAudio = mode !== 'audio_only' && Boolean(document.getElementById('playlistAlsoAudio')?.checked);
+    const withSubs = mode !== 'audio_only' && Boolean(document.getElementById('playlistWithSubs')?.checked);
+    const subLangVal = withSubs ? (document.getElementById('playlistSubLang')?.value || 'en.*').trim() : '';
+
+    const btn = document.getElementById('playlistEbookBtn');
+    if (btn) btn.disabled = true;
+
+    try {
+        const resp = await fetch('/api/playlist_download', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                url: currentVideoInfo.webpage_url || document.getElementById('videoUrl')?.value?.trim() || '',
+                title: currentVideoInfo.title || 'Playlist',
+                uploader: currentVideoInfo.uploader || '',
+                thumbnail: currentVideoInfo.thumbnail || null,
+                items: selectedItems,
+                mode: mode,
+                quality: quality,
+                also_audio: alsoAudio,
+                sub_langs: subLangVal,
+            }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+            window.showToast(data.error || '创建批量下载任务失败', 'error');
+            return;
+        }
+        const modeText = mode === 'audio_only'
+            ? '仅音频'
+            : (mode === 'video_only' ? (alsoAudio ? '仅视频 + 独立音频' : '仅视频') : (alsoAudio ? '视频 + 另存纯音频' : '视频 + 音频'));
+        window.showToast(`已将 ${data.count} 个任务加入队列：${currentVideoInfo.title}（${modeText}）`, 'success');
+        addLog(`已创建剧集批量下载任务: ${currentVideoInfo.title} (${selectedItems.length} 集, ${modeText}, 共 ${data.count} 个队列任务)`);
+        if (window.refreshQueue) {
+            window.refreshQueue();
+        }
+    } catch (e) {
+        window.showToast('提交批量下载任务异常: ' + (e.message || e), 'error');
+    } finally {
+        updatePlaylistSelectedCount();
+    }
+}
+
+async function startPlaylistEbookDownload() {
+    if (!currentVideoInfo || !currentVideoInfo.is_playlist) {
+        window.showToast('请先粘贴剧集或播放列表链接', 'warning');
+        return;
+    }
+    const selectedItems = _getSelectedPlaylistItems();
     if (selectedItems.length === 0) {
         window.showToast('请至少选择 1 集', 'warning');
         return;
@@ -1654,8 +1786,8 @@ async function startPlaylistEbookDownload() {
         }
         window.showToast(`已加入队列：${currentVideoInfo.title}（${selectedItems.length} 集 → ${ebookFormats.join('+').toUpperCase()}）`, 'success');
         addLog(`已创建剧集字幕电子书任务: ${currentVideoInfo.title} (${selectedItems.length} 集)`);
-        if (window.refreshDownloadQueue) {
-            window.refreshDownloadQueue();
+        if (window.refreshQueue) {
+            window.refreshQueue();
         }
     } catch (e) {
         window.showToast('提交任务异常: ' + (e.message || e), 'error');

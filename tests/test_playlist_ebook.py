@@ -19,9 +19,11 @@ from service.utils.subs_to_epub import (
     parse_ttml,
 )
 from service.tasks.downloader import (
+    _get_task_download_dir,
     _parse_playlist_entry_season_ep,
     is_likely_playlist_url,
 )
+from service.tasks.models import Task
 
 
 SAMPLE_TTML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -167,6 +169,124 @@ class TestFlaskPlaylistApi(unittest.TestCase):
             data.get("series_url"),
             "https://www.bbc.co.uk/iplayer/episodes/p0dvdttj/the-gold",
         )
+
+    def test_get_task_download_dir_and_subdir_sanitization(self):
+        class DummyManager:
+            def __init__(self, d):
+                self.download_dir = d
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = DummyManager(tmp)
+            t_default = Task(id="t1", url="https://example.com/v1")
+            self.assertEqual(_get_task_download_dir(mgr, t_default), tmp)
+
+            t_sub = Task(id="t2", url="https://example.com/v2", output_subdir="The Gold/audio")
+            resolved = _get_task_download_dir(mgr, t_sub)
+            self.assertEqual(Path(resolved), Path(tmp) / "The Gold" / "audio")
+            self.assertTrue(Path(resolved).is_dir())
+
+            # Path traversal segments '..' must be ignored
+            t_trav = Task(id="t3", url="https://example.com/v3", output_subdir="../outside/My Show")
+            resolved_trav = _get_task_download_dir(mgr, t_trav)
+            self.assertEqual(Path(resolved_trav), Path(tmp) / "outside" / "My Show")
+
+    def test_playlist_download_api_merged_audio_and_also_audio(self):
+        from unittest.mock import patch
+        import app as app_module
+        from service.tasks.manager import get_task_manager
+
+        client = app_module.app.test_client()
+
+        # Validation: empty items -> 400
+        self.assertEqual(
+            client.post("/api/playlist_download", json={"title": "Empty", "items": []}).status_code,
+            400,
+        )
+        # Validation: invalid mode -> 400
+        self.assertEqual(
+            client.post(
+                "/api/playlist_download",
+                json={
+                    "title": "Bad Mode",
+                    "mode": "invalid_mode",
+                    "items": [{"url": "https://www.youtube.com/watch?v=abc123", "title": "Ep1"}],
+                },
+            ).status_code,
+            400,
+        )
+
+        tm = get_task_manager()
+        created = []
+
+        def fake_add_task(**kwargs):
+            t = Task(id=f"fake-{len(created)+1}", **kwargs)
+            created.append(t)
+            return t
+
+        sample_items = [
+            {
+                "index": 1,
+                "id": "p001",
+                "title": "Pilot",
+                "url": "https://www.bbc.co.uk/iplayer/episode/p001",
+                "season": 1,
+                "episode": 1,
+            },
+            {
+                "index": 2,
+                "id": "p002",
+                "title": "Second Episode",
+                "url": "https://www.bbc.co.uk/iplayer/episode/p002",
+                "season": 1,
+                "episode": 2,
+            },
+        ]
+
+        # Test merged + also_audio + subtitles -> 4 queued tasks (2 video + 2 audio)
+        with patch.object(tm, "add_task", side_effect=fake_add_task):
+            resp = client.post(
+                "/api/playlist_download",
+                json={
+                    "title": "The Gold",
+                    "uploader": "BBC iPlayer",
+                    "mode": "merged",
+                    "quality": "height<=1080",
+                    "also_audio": True,
+                    "sub_langs": "en.*",
+                    "items": sample_items,
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertEqual(body["count"], 4)
+        self.assertEqual(body["output_subdir"], "The Gold")
+        self.assertEqual(len(created), 4)
+        self.assertEqual(created[0].mode, "merged")
+        self.assertEqual(created[0].quality, "height<=1080")
+        self.assertEqual(created[0].title, "S01E01 - Pilot")
+        self.assertEqual(created[0].output_subdir, "The Gold")
+        self.assertEqual(created[0].subtitles, ["en.*"])
+        self.assertEqual(created[1].mode, "audio_only")
+        self.assertEqual(created[1].title, "S01E01 - Pilot (音频)")
+        self.assertEqual(created[1].output_subdir, "The Gold/audio")
+
+        # Test audio_only mode -> 2 queued tasks directly in series folder
+        created.clear()
+        with patch.object(tm, "add_task", side_effect=fake_add_task):
+            resp2 = client.post(
+                "/api/playlist_download",
+                json={
+                    "title": "The Gold",
+                    "mode": "audio_only",
+                    "items": sample_items,
+                },
+            )
+        self.assertEqual(resp2.status_code, 200)
+        body2 = resp2.get_json()
+        self.assertEqual(body2["count"], 2)
+        self.assertEqual(created[0].mode, "audio_only")
+        self.assertEqual(created[0].output_subdir, "The Gold")
+        self.assertEqual(created[0].subtitles, [])
 
 
 if __name__ == "__main__":

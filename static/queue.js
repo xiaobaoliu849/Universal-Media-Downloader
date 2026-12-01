@@ -289,7 +289,7 @@
             const r = await fetch('/api/reveal_file', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: baseName(path) }),
+                body: JSON.stringify({ path: path, name: baseName(path) }),
             });
             const d = await r.json();
             if (!d.success) window.showToast && window.showToast('找不到这个文件：' + (d.error || ''), 'error');
