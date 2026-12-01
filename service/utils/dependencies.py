@@ -208,3 +208,37 @@ def update_ytdlp(channel: str = 'stable'):
         return {'success': False, 'message': f'更新异常: {str(e)}'}
     finally:
         _ytdlp_update_lock.release()
+
+
+def start_background_ytdlp_update_check(interval_seconds: int = 86400, delay_seconds: float = 5.0):
+    """Run a non-blocking background yt-dlp update check at most once per interval_seconds."""
+    if os.environ.get('UMD_AUTO_UPDATE_YTDLP', '1').lower() in ('0', 'false', 'no', 'off'):
+        return
+
+    def _worker():
+        import time
+        try:
+            settings = config.load_user_settings() if hasattr(config, 'load_user_settings') else {}
+            last_ts = float(settings.get('last_ytdlp_auto_update_ts') or 0)
+            now = time.time()
+            if (now - last_ts) < interval_seconds:
+                return
+
+            if delay_seconds > 0:
+                time.sleep(delay_seconds)
+
+            res = update_ytdlp(channel='stable')
+            logger.info(f"[AUTO_UPDATE] yt-dlp 启动后台检查结果: {res.get('message', res)}")
+
+            if hasattr(config, 'load_user_settings') and hasattr(config, 'save_user_settings'):
+                try:
+                    fresh = config.load_user_settings()
+                    fresh['last_ytdlp_auto_update_ts'] = time.time()
+                    config.save_user_settings(fresh)
+                except Exception as se:
+                    logger.debug(f"[AUTO_UPDATE] 保存检查时间戳失败: {se}")
+        except Exception as e:
+            logger.debug(f"[AUTO_UPDATE] 后台检查异常: {e}")
+
+    t = threading.Thread(target=_worker, name='ytdlp-auto-update', daemon=True)
+    t.start()

@@ -60,7 +60,13 @@ except ImportError:
     sys.exit(1)
 
 # --- Service Imports ---
-from service.utils.dependencies import get_ffmpeg_path, get_ytdlp_version, update_ytdlp, check_ytdlp_update
+from service.utils.dependencies import (
+    get_ffmpeg_path,
+    get_ytdlp_version,
+    update_ytdlp,
+    check_ytdlp_update,
+    start_background_ytdlp_update_check,
+)
 from service.utils.common import validate_url, sanitize_input, retry_on_failure, _safe_get_json
 from service.utils.errors import classify_error
 from service.tasks.manager import init_task_manager, get_task_manager, cancel_task
@@ -152,6 +158,9 @@ if __name__ == '__main__':
 
     # Initialize Task Manager early
     init_task_manager(config.YTDLP_PATH, get_ffmpeg_path, config.DOWNLOAD_DIR, config.COOKIES_FILE)
+
+    # Non-blocking daily background yt-dlp update check (keeps packaged .exe fresh)
+    start_background_ytdlp_update_check()
 
     port = int(os.environ.get('UMD_PORT', config.SERVER_PORT))
     Timer(1, open_browser).start()

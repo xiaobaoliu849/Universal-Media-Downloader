@@ -6,6 +6,17 @@ echo.
 REM Close any running instance so dist\Universal Media Downloader.exe is not locked
 taskkill /F /IM "Universal Media Downloader.exe" >nul 2>&1
 
+REM Ensure bundled yt-dlp.exe is up to date before packaging (non-fatal if offline)
+if exist "yt-dlp.exe" (
+    echo Checking yt-dlp.exe updates...
+    yt-dlp.exe --update-to stable
+    if errorlevel 1 (
+        echo [WARN] yt-dlp update skipped or offline; continuing with existing binary.
+    )
+    for /f "delims=" %%v in ('yt-dlp.exe --version 2^>nul') do echo Bundling yt-dlp version: %%v
+    echo.
+)
+
 REM Prefer dedicated .venv-build if present
 set "PYI_CMD=pyinstaller"
 if exist ".venv-build\Scripts\pyinstaller.exe" (
