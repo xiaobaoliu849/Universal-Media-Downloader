@@ -1090,7 +1090,7 @@ function downloadMedia() {
     const quality = mapQualityForBackend(qualityRaw);
     const vfmt = qualityEl.getAttribute('data-vfmt');
     const afmt = qualityEl.getAttribute('data-afmt');
-    const subtitles = document.getElementById('subtitles').value;
+    const subtitles = '';
     const progressContainer = document.getElementById('progress');
     const progressBar = document.querySelector('.progress-fill');
     const progressPercent = document.getElementById('progressPercent');
@@ -1629,10 +1629,10 @@ function syncUnifiedFormUI() {
         qualitySection.style.display = (isVideoMode || (isAudioMode && !isPl)) ? '' : 'none';
     }
 
-    // 字幕区：视频模式（可选附带字幕）与仅字幕模式显示；音频/封面隐藏
+    // 字幕区：仅在“仅字幕”模式下显示，避免与内容栏的“仅字幕”选项重复
     const subtitleSection = document.getElementById('subtitleSection');
     if (subtitleSection) {
-        subtitleSection.style.display = (isVideoMode || isSubMode) ? '' : 'none';
+        subtitleSection.style.display = isSubMode ? '' : 'none';
     }
 
     // 字幕输出格式区（SRT / EPUB / Markdown / 自动字幕）：仅在“仅字幕”模式下显示，单集与剧集完全一致
@@ -1920,7 +1920,7 @@ async function startPlaylistDownload() {
     const qualityEl = document.querySelector('#qualitySection input[name="quality"]:checked');
     const quality = mapQualityForBackend(qualityEl ? qualityEl.value : 'best');
     const alsoAudio = mode !== 'audio_only' && Boolean(document.getElementById('playlistAlsoAudio')?.checked);
-    const subLangVal = mode !== 'audio_only' ? (document.getElementById('subtitles')?.value || '').trim() : '';
+    const subLangVal = '';
 
     const btn = document.getElementById('mainDownloadBtn');
     if (btn) btn.disabled = true;
