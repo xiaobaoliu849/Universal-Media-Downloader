@@ -11,6 +11,7 @@
         video_only: '仅视频',
         audio_only: '仅音频',
         thumbnail_only: '仅封面',
+        subtitle_ebook: '字幕电子书',
     };
     const STATUS_LABEL = {
         queued: '排队中',
@@ -33,6 +34,10 @@
 
     function formatQuality(t) {
         if (t.mode === 'audio_only' || t.mode === 'thumbnail_only') return '';
+        if (t.mode === 'subtitle_ebook') {
+            const fmts = Array.isArray(t.ebook_formats) && t.ebook_formats.length ? t.ebook_formats : ['epub'];
+            return fmts.map(f => String(f).toUpperCase()).join(' + ');
+        }
         const q = String(t.quality || '');
         const m = q.match(/(\d{3,4})/);
         if (m) return `${m[1]}p`;
@@ -93,6 +98,7 @@
     const THUMB_ICON = {
         audio: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 17.5a3 3 0 1 1-2-2.83V5.6a1 1 0 0 1 .76-.97l10-2.5A1 1 0 0 1 19 3.1v11.4a3 3 0 1 1-2-2.83V7.28l-8 2v8.22z"/></svg>',
         video: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z"/></svg>',
+        ebook: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16.5a1.5 1.5 0 0 1-1.5 1.5H6.5A2.5 2.5 0 0 1 4 18.5v-13zm2.5-.5a.5.5 0 0 0-.5.5v11.1c.4-.1.8-.1 1.2-.1H18V5H6.5z"/></svg>',
     };
 
     function setThumb(row, t) {
@@ -102,7 +108,7 @@
         thumb.dataset.src = src;
         thumb.textContent = '';
         const icon = el('span', 'q-thumb-icon');
-        icon.innerHTML = t.mode === 'audio_only' ? THUMB_ICON.audio : THUMB_ICON.video;
+        icon.innerHTML = t.mode === 'audio_only' ? THUMB_ICON.audio : (t.mode === 'subtitle_ebook' ? THUMB_ICON.ebook : THUMB_ICON.video);
         thumb.appendChild(icon);
         if (src) {
             const img = el('img');

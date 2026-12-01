@@ -384,6 +384,20 @@ async function fetchVideoInfo(url) {
         currentVideoInfo = data;
         lastFetchedUrl = url;  // 记录成功获取信息的URL
 
+        // 剧集 / 播放列表分支
+        if (data.is_playlist && Array.isArray(data.entries) && data.entries.length > 0) {
+            try {
+                displayVideoInfo(data);
+            } catch (e) {
+                console.error('displayVideoInfo 出错:', e);
+            }
+            renderPlaylistPanel(data);
+            showVideoSections();
+            return;
+        } else {
+            hidePlaylistPanel();
+        }
+
         // 分别处理各个步骤，防止某一步失败导致状态不一致
         let hasError = false;
         let stepError = '';
@@ -870,6 +884,7 @@ function showVideoSections() {
 function hideVideoSections() {
     const videoInfo = document.getElementById('videoInfo');
     if (videoInfo) window.hideElement(videoInfo);
+    hidePlaylistPanel();
 
     // 重置质量选项为默认状态（只保留"自动推荐"）
     const qualityContainer = document.querySelector('#qualitySection .radio-group');
@@ -1372,6 +1387,185 @@ async function saveDownloadDir(customPath) {
     } catch (e) {
         window.showToast('保存目录网络异常: ' + (e.message || e), 'error');
         loadDownloadDir();
+    }
+}
+
+// --- Playlist / Series Subtitle -> eBook Panel ---
+function hidePlaylistPanel() {
+    const sec = document.getElementById('playlistEbookSection');
+    const singleForm = document.getElementById('singleVideoForm');
+    const composeAction = document.querySelector('.compose-action');
+    if (sec) sec.style.display = 'none';
+    if (singleForm) singleForm.style.display = '';
+    if (composeAction) composeAction.style.display = '';
+}
+
+function renderPlaylistPanel(data) {
+    const sec = document.getElementById('playlistEbookSection');
+    const chipsEl = document.getElementById('playlistSeasonChips');
+    const listEl = document.getElementById('playlistEpisodeList');
+    const singleForm = document.getElementById('singleVideoForm');
+    const composeAction = document.querySelector('.compose-action');
+    if (!sec || !chipsEl || !listEl) return;
+
+    const entries = data.entries || [];
+    const seasons = data.seasons || [];
+
+    // 更新标题卡片里的额外说明
+    const extraNote = document.getElementById('videoExtraNote');
+    if (extraNote) {
+        extraNote.textContent = `检测到剧集/播放列表，共 ${entries.length} 集，可直接批量下载字幕并生成微信读书友好 EPUB`;
+    }
+    const durationBadge = document.getElementById('durationBadge');
+    if (durationBadge) {
+        durationBadge.textContent = `${entries.length} 集`;
+    }
+
+    // 渲染快捷筛选按钮
+    chipsEl.innerHTML = '';
+    const addChip = (label, handler) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'playlist-chip';
+        btn.textContent = label;
+        btn.addEventListener('click', handler);
+        chipsEl.appendChild(btn);
+    };
+    addChip('全选', () => selectPlaylistSeason('all'));
+    seasons.forEach((s) => {
+        addChip(`仅 Series ${s}`, () => selectPlaylistSeason(s));
+    });
+    addChip('全不选', () => selectPlaylistSeason('none'));
+
+    // 渲染剧集勾选列表
+    listEl.innerHTML = '';
+    entries.forEach((ep, idx) => {
+        const label = document.createElement('label');
+        label.className = 'playlist-ep-item';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'playlist-ep-cb';
+        cb.checked = true;
+        cb.dataset.index = String(idx);
+        if (ep.season != null) cb.dataset.season = String(ep.season);
+        cb.addEventListener('change', updatePlaylistSelectedCount);
+
+        const tag = document.createElement('span');
+        tag.className = 'playlist-ep-tag';
+        if (ep.season != null && ep.episode != null) {
+            tag.textContent = `S${String(ep.season).padStart(2, '0')}E${String(ep.episode).padStart(2, '0')}`;
+        } else {
+            tag.textContent = `#${String(ep.index || idx + 1).padStart(2, '0')}`;
+        }
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'playlist-ep-title';
+        titleSpan.textContent = ep.title || ep.raw_title || `Episode ${idx + 1}`;
+        titleSpan.title = ep.raw_title || ep.title || '';
+
+        label.appendChild(cb);
+        label.appendChild(tag);
+        label.appendChild(titleSpan);
+        listEl.appendChild(label);
+    });
+
+    updatePlaylistSelectedCount();
+    sec.style.display = 'block';
+    if (singleForm) singleForm.style.display = 'none';
+    if (composeAction) composeAction.style.display = 'none';
+}
+
+function selectPlaylistSeason(mode) {
+    const cbs = document.querySelectorAll('#playlistEpisodeList .playlist-ep-cb');
+    cbs.forEach((cb) => {
+        if (mode === 'all') {
+            cb.checked = true;
+        } else if (mode === 'none') {
+            cb.checked = false;
+        } else {
+            cb.checked = String(cb.dataset.season) === String(mode);
+        }
+    });
+    updatePlaylistSelectedCount();
+}
+
+function updatePlaylistSelectedCount() {
+    const cbs = document.querySelectorAll('#playlistEpisodeList .playlist-ep-cb');
+    let checked = 0;
+    cbs.forEach((cb) => { if (cb.checked) checked++; });
+    const countEl = document.getElementById('playlistSelectedCount');
+    if (countEl) {
+        countEl.textContent = `已选 ${checked} / ${cbs.length} 集`;
+    }
+    const btn = document.getElementById('playlistEbookBtn');
+    if (btn) {
+        btn.disabled = checked === 0;
+    }
+}
+
+async function startPlaylistEbookDownload() {
+    if (!currentVideoInfo || !currentVideoInfo.is_playlist) {
+        window.showToast('请先粘贴剧集或播放列表链接', 'warning');
+        return;
+    }
+    const entries = currentVideoInfo.entries || [];
+    const cbs = document.querySelectorAll('#playlistEpisodeList .playlist-ep-cb');
+    const selectedItems = [];
+    cbs.forEach((cb) => {
+        if (cb.checked) {
+            const idx = parseInt(cb.dataset.index, 10);
+            if (!isNaN(idx) && entries[idx]) {
+                selectedItems.push(entries[idx]);
+            }
+        }
+    });
+    if (selectedItems.length === 0) {
+        window.showToast('请至少选择 1 集', 'warning');
+        return;
+    }
+
+    const subLangVal = (document.getElementById('playlistSubLang')?.value || 'en.*').trim();
+    const ebookFormats = [];
+    if (document.getElementById('ebookFmtEpub')?.checked) ebookFormats.push('epub');
+    if (document.getElementById('ebookFmtMd')?.checked) ebookFormats.push('md');
+    if (ebookFormats.length === 0) {
+        window.showToast('请至少选择一种输出格式（EPUB 或 Markdown）', 'warning');
+        return;
+    }
+    const autoSubs = Boolean(document.getElementById('playlistAutoSubs')?.checked);
+
+    const btn = document.getElementById('playlistEbookBtn');
+    if (btn) btn.disabled = true;
+
+    try {
+        const resp = await fetch('/api/playlist_ebook', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                url: currentVideoInfo.webpage_url || document.getElementById('videoUrl')?.value?.trim() || '',
+                title: currentVideoInfo.title || 'Subtitles eBook',
+                uploader: currentVideoInfo.uploader || 'BBC iPlayer',
+                thumbnail: currentVideoInfo.thumbnail || null,
+                items: selectedItems,
+                sub_langs: subLangVal,
+                ebook_formats: ebookFormats,
+                auto_subtitles: autoSubs,
+            }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+            window.showToast(data.error || '创建字幕电子书任务失败', 'error');
+            return;
+        }
+        window.showToast(`已加入队列：${currentVideoInfo.title}（${selectedItems.length} 集 → ${ebookFormats.join('+').toUpperCase()}）`, 'success');
+        addLog(`已创建剧集字幕电子书任务: ${currentVideoInfo.title} (${selectedItems.length} 集)`);
+        if (window.refreshDownloadQueue) {
+            window.refreshDownloadQueue();
+        }
+    } catch (e) {
+        window.showToast('提交任务异常: ' + (e.message || e), 'error');
+    } finally {
+        updatePlaylistSelectedCount();
     }
 }
 

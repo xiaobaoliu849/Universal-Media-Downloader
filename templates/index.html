@@ -65,7 +65,36 @@
                 </div>
             </section>
 
-            <div class="form">
+            <section class="playlist-ebook-section" id="playlistEbookSection" style="display: none;" aria-label="剧集字幕转电子书">
+                <div class="playlist-head">
+                    <span class="playlist-badge">剧集 / 播放列表</span>
+                    <span id="playlistSelectedCount" class="playlist-count">已选 0 集</span>
+                </div>
+                <div id="playlistSeasonChips" class="playlist-chips"></div>
+                <div id="playlistEpisodeList" class="playlist-episodes"></div>
+                <div class="playlist-controls">
+                    <div class="playlist-ctrl-row">
+                        <label for="playlistSubLang" class="playlist-ctrl-label">字幕语言</label>
+                        <select id="playlistSubLang" class="playlist-select">
+                            <option value="en.*" selected>英语 (en.*)</option>
+                            <option value="zh.*,zh-Hans,zh-Hant">中文 (zh.*)</option>
+                            <option value="en.*,zh.*">英语 + 中文</option>
+                            <option value="all">全部可用字幕</option>
+                        </select>
+                    </div>
+                    <div class="playlist-ctrl-row playlist-format-row">
+                        <span class="playlist-ctrl-label">输出格式</span>
+                        <label class="playlist-check"><input type="checkbox" id="ebookFmtEpub" checked> EPUB <small>(微信读书推荐)</small></label>
+                        <label class="playlist-check"><input type="checkbox" id="ebookFmtMd"> Markdown <small>(.md)</small></label>
+                        <label class="playlist-check"><input type="checkbox" id="playlistAutoSubs"> 包含自动字幕</label>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary playlist-action-btn" id="playlistEbookBtn" onclick="startPlaylistEbookDownload()">
+                    <span class="btn-label">批量下载字幕并生成电子书</span>
+                </button>
+            </section>
+
+            <div class="form" id="singleVideoForm">
                 <div class="field">
                     <span class="field-label">内容</span>
                     <div class="segmented download-mode-group" role="radiogroup" aria-label="下载内容">

@@ -934,3 +934,150 @@ button:focus-visible, summary:focus-visible, .switch input:focus-visible {
     .log-actions { margin-left: -8px; width: 100%; flex-wrap: wrap; }
     .queue-empty { margin: 4px 18px 20px; padding: 36px 16px; }
 }
+
+/* ---------- Playlist / Series Subtitle-to-eBook Panel ---------- */
+.playlist-ebook-section {
+    margin: 14px 0 6px;
+    padding: 14px 16px;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+
+.playlist-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.playlist-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.playlist-count {
+    font-size: 12.5px;
+    color: var(--ink-2);
+}
+
+.playlist-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.playlist-chip {
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--ink-2);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease);
+}
+
+.playlist-chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.playlist-episodes {
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    padding: 4px;
+    margin-bottom: 12px;
+}
+
+.playlist-ep-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--ink);
+}
+
+.playlist-ep-item:hover {
+    background: var(--sunken);
+}
+
+.playlist-ep-tag {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 1px 6px;
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.playlist-ep-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.playlist-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.playlist-ctrl-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 13px;
+}
+
+.playlist-ctrl-label {
+    color: var(--ink-2);
+    font-weight: 500;
+    min-width: 56px;
+}
+
+.playlist-select {
+    flex: 1;
+    min-width: 150px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 13px;
+}
+
+.playlist-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    color: var(--ink);
+}
+
+.playlist-check small {
+    color: var(--ink-3);
+}
+
+.playlist-action-btn {
+    width: 100%;
+    height: 44px;
+}
