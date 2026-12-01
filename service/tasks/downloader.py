@@ -528,7 +528,7 @@ def _probe_info(manager: Any, task: Task) -> Dict[str, Any]:
     if resolved_url != task.url:
         logger.info(f"[PROBE] MissAV URL 按 cookie 域名切换为: {resolved_url}")
 
-    cmd = [str(manager.ytdlp_path), '--skip-download', '--dump-single-json', '--no-warnings', '--no-check-certificate']
+    cmd = [str(manager.ytdlp_path), '--simulate', '--skip-download', '--dump-single-json', '--write-subs', '--no-warnings', '--no-check-certificate']
     cmd = _with_plugin_dir_args(cmd)
     js_args = _get_js_runtime_args()
     if js_args:
@@ -623,9 +623,9 @@ def _probe_info(manager: Any, task: Task) -> Dict[str, Any]:
             logger.info("[PROBE] 未使用 cookies (无可用站点 cookies)")
 
     if fast_info:
-        timeout_probe = 60 if is_bbc else (45 if is_missav else 20)
+        timeout_probe = 90 if is_bbc else (45 if is_missav else 20)
     else:
-        timeout_probe = PROBE_TIMEOUT_TWITTER if is_twitter else (PROBE_TIMEOUT_MISSAV if is_missav else PROBE_TIMEOUT_DEFAULT)
+        timeout_probe = 90 if is_bbc else (PROBE_TIMEOUT_TWITTER if is_twitter else (PROBE_TIMEOUT_MISSAV if is_missav else PROBE_TIMEOUT_DEFAULT))
 
     def _run_probe(current_cmd: List[str]) -> subprocess.CompletedProcess:
         final_cmd = current_cmd + [resolved_url]
@@ -2313,6 +2313,44 @@ def is_likely_playlist_url(url: str) -> bool:
         'bilibili.com/bangumi/play/ss',
     )
     return any(m in low for m in markers)
+
+
+def detect_bbc_series_url(url: str, timeout: float = 8.0) -> Optional[str]:
+    """Given a BBC iPlayer single-episode URL (/iplayer/episode/...), discover its parent series URL (/iplayer/episodes/...)."""
+    low = (url or '').strip().lower()
+    if 'bbc.co.uk/iplayer/episode/' not in low:
+        return None
+
+    import urllib.request
+    try:
+        import config
+        proxy_url = os.environ.get('LUMINA_PROXY') or os.environ.get('UMD_PROXY') or getattr(config, 'PROXY_URL', '')
+    except Exception:
+        proxy_url = os.environ.get('LUMINA_PROXY') or os.environ.get('UMD_PROXY', '')
+
+    try:
+        handlers = []
+        if proxy_url and _is_proxy_alive(proxy_url):
+            handlers.append(urllib.request.ProxyHandler({'http': proxy_url, 'https': proxy_url}))
+        opener = urllib.request.build_opener(*handlers)
+        req = urllib.request.Request(
+            url,
+            headers={
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            },
+        )
+        with opener.open(req, timeout=timeout) as resp:
+            html = resp.read().decode('utf-8', errors='ignore')
+        matches = re.findall(r'/iplayer/episodes/([a-z0-9]{8,}(?:/[a-z0-9\-]+)?)', html, flags=re.IGNORECASE)
+        if not matches:
+            return None
+        # Prefer a match that includes the human-readable slug (e.g. p0dvdttj/the-gold)
+        with_slug = [m for m in matches if '/' in m]
+        chosen = with_slug[0] if with_slug else matches[0]
+        return f'https://www.bbc.co.uk/iplayer/episodes/{chosen}'
+    except Exception as e:
+        logger.debug(f"[BBC_SERIES] 未能从单集页面解析所属剧集链接: {e}")
+        return None
 
 
 def _parse_playlist_entry_season_ep(raw_title: str, fallback_index: int) -> Tuple[Optional[int], Optional[int], str]:

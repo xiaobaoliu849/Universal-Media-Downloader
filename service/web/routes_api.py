@@ -187,7 +187,7 @@ def api_info():
 
     # 3. 未命中缓存且无并发请求，创建新的 In-flight 探测任务
     inf = _create_inflight(url)
-    from service.tasks.downloader import _probe_info, is_likely_playlist_url, probe_playlist
+    from service.tasks.downloader import _probe_info, is_likely_playlist_url, probe_playlist, detect_bbc_series_url
     from service.tasks.models import Task
 
     # 剧集 / 播放列表快速探测（如 BBC iPlayer 系列页、YouTube 播放列表）
@@ -250,6 +250,13 @@ def api_info():
             logger.info(f"[API_INFO] playable_heights={sorted(set(all_heights), reverse=True)} quality_pairs={sorted(quality_pairs.keys(), key=int, reverse=True) if quality_pairs else []}")
         
         info['quality_pairs'] = quality_pairs
+
+        # 若是 BBC iPlayer 单集链接，尝试探测所属剧集系列页，便于前端一键切到整季字幕电子书
+        if 'bbc.co.uk/iplayer/episode/' in url.lower() and not info.get('series_url'):
+            series_url = detect_bbc_series_url(url)
+            if series_url:
+                info['series_url'] = series_url
+                logger.info(f"[API_INFO] 检测到 BBC 所属剧集页: {series_url}")
         
         # 缓存探测结果，并更新并发请求的状态，最后发布广播并自动清理
         info_lru_cache.set(url, info)
