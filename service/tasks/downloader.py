@@ -426,10 +426,19 @@ def _find_ytdlp_plugin_dir() -> Optional[str]:
         return _YTDLP_PLUGIN_DIR_CACHE or None
 
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    candidates = [
-        os.path.join(repo_root, 'yt-dlp-plugins'),
-        os.path.join(repo_root, 'yt-dlp-plugins', 'yt-dlp-plugin-yellow-master'),
-    ]
+    search_roots = [repo_root]
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass and meipass not in search_roots:
+        search_roots.append(meipass)
+    if getattr(sys, 'frozen', False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        if exe_dir not in search_roots:
+            search_roots.append(exe_dir)
+
+    candidates = []
+    for root in search_roots:
+        candidates.append(os.path.join(root, 'yt-dlp-plugins'))
+        candidates.append(os.path.join(root, 'yt-dlp-plugins', 'yt-dlp-plugin-yellow-master'))
     for cand in candidates:
         if not os.path.isdir(cand):
             continue

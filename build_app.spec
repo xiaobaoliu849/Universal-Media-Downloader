@@ -102,6 +102,8 @@ _datas = [
     ('static', 'static'),
     ('yt-dlp.exe', '.'),
 ]
+if os.path.isdir('yt-dlp-plugins'):
+    _datas.append(('yt-dlp-plugins', 'yt-dlp-plugins'))
 _datas.extend(_collect_ffmpeg_runtime())
 _datas.extend(_collect_aria2_runtime())
 for extra in ('LICENSE','README.md','cookies.example.txt','build_meta.json'):

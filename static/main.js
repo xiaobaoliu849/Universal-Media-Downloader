@@ -104,6 +104,7 @@ const MOON_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" s
                 updateClearBtn();
                 urlInput.focus();
                 window.hideErrorMessage();
+                hideVideoSections();
             });
         }
 
@@ -413,6 +414,11 @@ async function fetchVideoInfo(url) {
 
     isFetchingInfo = true;
 
+    // 切换新链接时先清理上一条视频/剧集的旧状态，避免探测失败或切换时残留旧数据
+    if (url !== lastFetchedUrl) {
+        hideVideoSections();
+    }
+
     // 显示加载状态 & 清理旧错误
     const inputField = document.getElementById('videoUrl');
     const originalPlaceholder = inputField.placeholder;
@@ -504,9 +510,9 @@ async function fetchVideoInfo(url) {
         errorMessage.style.display = 'block';
         hideVideoSections();
     } finally {
+        isFetchingInfo = false;
         hideProbeStatus();
         inputField.placeholder = originalPlaceholder;
-        isFetchingInfo = false;
     }
 }
 
@@ -945,6 +951,9 @@ function showVideoSections() {
 }
 
 function hideVideoSections() {
+    currentVideoInfo = null;
+    lastFetchedUrl = '';
+
     const videoInfo = document.getElementById('videoInfo');
     if (videoInfo) window.hideElement(videoInfo);
     hidePlaylistPanel();
@@ -1657,9 +1666,14 @@ function syncUnifiedFormUI() {
             mainBtn.disabled = count === 0;
             const nTxt = count > 0 ? ` ${count} 集` : '';
             if (isSubMode) {
-                labelEl.textContent = wantsEbook
-                    ? `批量下载${nTxt}字幕 → ${fmtTag}`
-                    : `批量下载${nTxt}字幕 (SRT)`;
+                if (fmts.length === 0) {
+                    mainBtn.disabled = true;
+                    labelEl.textContent = '请选择至少一种字幕格式';
+                } else {
+                    labelEl.textContent = wantsEbook
+                        ? `批量下载${nTxt}字幕 → ${fmtTag}`
+                        : `批量下载${nTxt}字幕 (SRT)`;
+                }
             } else if (isAudioMode) {
                 labelEl.textContent = `批量下载${nTxt}（仅音频）`;
             } else if (mode === 'video') {
@@ -1674,9 +1688,14 @@ function syncUnifiedFormUI() {
         } else {
             mainBtn.disabled = false;
             if (isSubMode) {
-                labelEl.textContent = wantsEbook
-                    ? `生成字幕电子书 (${fmtTag})`
-                    : '下载字幕';
+                if (fmts.length === 0) {
+                    mainBtn.disabled = true;
+                    labelEl.textContent = '请选择至少一种字幕格式';
+                } else {
+                    labelEl.textContent = wantsEbook
+                        ? `生成字幕电子书 (${fmtTag})`
+                        : '下载字幕';
+                }
             } else if (isAudioMode) {
                 labelEl.textContent = '下载音频';
             } else if (mode === 'video') {
@@ -1708,7 +1727,13 @@ function syncUnifiedFormUI() {
 
 function hidePlaylistPanel() {
     const sec = document.getElementById('playlistEbookSection');
+    const chipsEl = document.getElementById('playlistSeasonChips');
+    const listEl = document.getElementById('playlistEpisodeList');
+    const countEl = document.getElementById('playlistSelectedCount');
     if (sec) sec.style.display = 'none';
+    if (chipsEl) chipsEl.innerHTML = '';
+    if (listEl) listEl.innerHTML = '';
+    if (countEl) countEl.textContent = '已选 0 集';
     syncUnifiedFormUI();
 }
 
