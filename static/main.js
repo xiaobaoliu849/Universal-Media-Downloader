@@ -338,6 +338,65 @@ document.querySelectorAll('input[name="downloadMode"]').forEach(radio => {
     });
 });
 
+let probeStatusTimer = null;
+
+function showProbeStatus(url) {
+    const banner = document.getElementById('probeStatusBanner');
+    const textEl = document.getElementById('probeStatusText');
+    const dlBtn = document.getElementById('downloadBtn');
+    const dlLabel = dlBtn ? dlBtn.querySelector('.btn-label') : null;
+    const low = (url || '').toLowerCase();
+    const isBbcSingle = low.includes('bbc.co.uk/iplayer/episode/');
+    const isPlaylist = low.includes('bbc.co.uk/iplayer/episodes/') || low.includes('youtube.com/playlist') || low.includes('bilibili.com/bangumi/play/ss');
+
+    const startMs = Date.now();
+    const renderMsg = () => {
+        if (!textEl) return;
+        const sec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+        const elapsed = sec > 0 ? `（已用 ${sec}s）` : '';
+        if (isBbcSingle) {
+            textEl.textContent = `正在解析 BBC iPlayer 单集与字幕，首次解析约需 20–40 秒${elapsed}… 提示：直接粘贴剧集主页 /episodes/ 仅需 2 秒`;
+        } else if (isPlaylist) {
+            textEl.textContent = `正在拉取剧集 / 播放列表分集信息${elapsed}…`;
+        } else {
+            textEl.textContent = `正在解析视频、清晰度与字幕信息${elapsed}…`;
+        }
+    };
+
+    if (probeStatusTimer) {
+        clearInterval(probeStatusTimer);
+        probeStatusTimer = null;
+    }
+    renderMsg();
+    if (banner) banner.style.display = 'flex';
+    probeStatusTimer = setInterval(renderMsg, 1000);
+
+    if (dlBtn) {
+        dlBtn.disabled = true;
+        if (dlLabel) {
+            if (!dlBtn.dataset.origLabel) dlBtn.dataset.origLabel = dlLabel.textContent;
+            dlLabel.textContent = '正在解析链接…';
+        }
+    }
+}
+
+function hideProbeStatus() {
+    if (probeStatusTimer) {
+        clearInterval(probeStatusTimer);
+        probeStatusTimer = null;
+    }
+    const banner = document.getElementById('probeStatusBanner');
+    if (banner) banner.style.display = 'none';
+    const dlBtn = document.getElementById('downloadBtn');
+    const dlLabel = dlBtn ? dlBtn.querySelector('.btn-label') : null;
+    if (dlBtn) {
+        dlBtn.disabled = false;
+        if (dlLabel && dlBtn.dataset.origLabel) {
+            dlLabel.textContent = dlBtn.dataset.origLabel;
+        }
+    }
+}
+
 async function fetchVideoInfo(url) {
     if (!url) {
         return;
@@ -362,6 +421,7 @@ async function fetchVideoInfo(url) {
     inputField.placeholder = '正在获取视频信息...';
     errorMessage.style.display = 'none';
     errorMessage.textContent = '';
+    showProbeStatus(url);
 
     try {
         const response = await fetch('/api/info', {
@@ -386,6 +446,7 @@ async function fetchVideoInfo(url) {
 
         // 剧集 / 播放列表分支
         if (data.is_playlist && Array.isArray(data.entries) && data.entries.length > 0) {
+            updateSeriesSwitchBar(null);
             try {
                 displayVideoInfo(data);
             } catch (e) {
@@ -396,6 +457,7 @@ async function fetchVideoInfo(url) {
             return;
         } else {
             hidePlaylistPanel();
+            updateSeriesSwitchBar(data.series_url || null);
         }
 
         // 分别处理各个步骤，防止某一步失败导致状态不一致
@@ -442,6 +504,7 @@ async function fetchVideoInfo(url) {
         errorMessage.style.display = 'block';
         hideVideoSections();
     } finally {
+        hideProbeStatus();
         inputField.placeholder = originalPlaceholder;
         isFetchingInfo = false;
     }
@@ -885,6 +948,7 @@ function hideVideoSections() {
     const videoInfo = document.getElementById('videoInfo');
     if (videoInfo) window.hideElement(videoInfo);
     hidePlaylistPanel();
+    updateSeriesSwitchBar(null);
 
     // 重置质量选项为默认状态（只保留"自动推荐"）
     const qualityContainer = document.querySelector('#qualitySection .radio-group');
@@ -1391,6 +1455,28 @@ async function saveDownloadDir(customPath) {
 }
 
 // --- Playlist / Series Subtitle -> eBook Panel ---
+function updateSeriesSwitchBar(seriesUrl) {
+    const bar = document.getElementById('seriesSwitchBar');
+    const btn = document.getElementById('seriesSwitchBtn');
+    if (!bar || !btn) return;
+    if (!seriesUrl) {
+        bar.style.display = 'none';
+        btn.onclick = null;
+        return;
+    }
+    bar.style.display = 'flex';
+    btn.onclick = () => {
+        const input = document.getElementById('videoUrl');
+        if (input) {
+            input.value = seriesUrl;
+            updateClearButtonVisibility();
+        }
+        bar.style.display = 'none';
+        lastFetchedUrl = '';
+        fetchVideoInfo(seriesUrl);
+    };
+}
+
 function hidePlaylistPanel() {
     const sec = document.getElementById('playlistEbookSection');
     const singleForm = document.getElementById('singleVideoForm');

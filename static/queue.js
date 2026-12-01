@@ -141,6 +141,28 @@
         }
     }
 
+    function formatElapsed(createdAt) {
+        if (!createdAt || typeof createdAt !== 'number') return '';
+        const sec = Math.max(0, Math.floor(Date.now() / 1000 - createdAt));
+        if (sec < 60) return `已用 ${sec}s`;
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return `已用 ${m}分${s}秒`;
+    }
+
+    function formatStage(stage, mode) {
+        const st = String(stage || '').trim();
+        if (!st) return '';
+        const m = st.match(/^subtitles_(\d+)_of_(\d+)$/);
+        if (m) return `已完成 ${m[1]} / ${m[2]} 集字幕提取`;
+        if (st === 'download_subtitles') return '正在并发提取剧集字幕…';
+        if (st === 'build_ebook') return '正在排版生成 EPUB / Markdown 电子书…';
+        if (st === 'fetch_info') return '正在解析视频信息…';
+        if (st === 'fast_start') return '快速启动下载…';
+        if (mode === 'subtitle_ebook' && st === 'merging') return '正在合成电子书…';
+        return '';
+    }
+
     function updateRow(row, t) {
         const status = t.status || 'queued';
         row.className = 'q-row is-' + status;
@@ -151,15 +173,23 @@
 
         row.querySelector('.q-title').textContent = t.title || shortUrl(t.url);
         row.querySelector('.q-title').title = t.title || t.url || '';
-        row.querySelector('.q-status').textContent = STATUS_LABEL[status] || status;
+        row.querySelector('.q-status').textContent = (status === 'merging' && t.mode === 'subtitle_ebook')
+            ? '生成电子书中'
+            : (STATUS_LABEL[status] || status);
         row.querySelector('.q-mode').textContent = MODE_LABEL[t.mode] || '';
         row.querySelector('.q-quality').textContent = formatQuality(t);
 
         let detail = '';
         if (status === 'downloading') {
+            const stageText = formatStage(t.stage, t.mode);
             const sp = formatSpeed(t.speed);
             const eta = (t.eta && t.eta !== 'Unknown') ? `剩余 ${String(t.eta).trim()}` : '';
-            detail = [sp, eta].filter(Boolean).join('，');
+            const elapsed = (!sp && !eta) ? formatElapsed(t.created_at) : '';
+            detail = [stageText, sp, eta, elapsed].filter(Boolean).join(' · ');
+        } else if (status === 'merging') {
+            const stageText = formatStage(t.stage, t.mode) || (t.mode === 'subtitle_ebook' ? '正在排版生成电子书…' : '正在合并音视频…');
+            const elapsed = formatElapsed(t.created_at);
+            detail = [stageText, elapsed].filter(Boolean).join(' · ');
         } else if (status === 'error') {
             detail = t.error_message || '下载失败，查看日志了解原因';
         } else if (status === 'finished' && t.file_path) {
