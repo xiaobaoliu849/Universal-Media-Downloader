@@ -132,6 +132,8 @@ _hidden = [
     'service.utils.dependencies',
     'service.utils.common',
     'service.utils.errors',
+    'service.utils.subtitles',
+    'service.utils.subs_to_epub',
     'service.utils.douyin',
     'service.utils.douyin.sm3',
     'service.utils.douyin.abogus',
@@ -149,7 +151,7 @@ if os.path.exists('runtime_fix_path.py'):
 
 a = Analysis(
     ['app.py'],
-    pathex=[],
+    pathex=[os.path.abspath('.')],
     binaries=_all_bins,
     datas=_datas,
     hiddenimports=_hidden,
