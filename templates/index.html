@@ -77,74 +77,13 @@
                 </div>
             </section>
 
-            <section class="playlist-ebook-section" id="playlistEbookSection" style="display: none;" aria-label="剧集批量下载">
+            <section class="playlist-ebook-section" id="playlistEbookSection" style="display: none;" aria-label="剧集分集选择">
                 <div class="playlist-head">
-                    <span class="playlist-badge">剧集 / 播放列表</span>
+                    <span class="playlist-badge">选择分集</span>
                     <span id="playlistSelectedCount" class="playlist-count">已选 0 集</span>
                 </div>
                 <div id="playlistSeasonChips" class="playlist-chips"></div>
                 <div id="playlistEpisodeList" class="playlist-episodes"></div>
-                <div class="playlist-controls">
-                    <div class="playlist-mode-group">
-                        <span class="playlist-ctrl-label">下载内容</span>
-                        <div class="segmented playlist-segmented" role="radiogroup" aria-label="批量下载内容">
-                            <div class="radio-option">
-                                <input type="radio" id="plModeMerged" name="playlistMode" value="merged" checked>
-                                <label for="plModeMerged">视频 + 音频</label>
-                            </div>
-                            <div class="radio-option">
-                                <input type="radio" id="plModeAudio" name="playlistMode" value="audio_only">
-                                <label for="plModeAudio">仅音频</label>
-                            </div>
-                            <div class="radio-option">
-                                <input type="radio" id="plModeVideo" name="playlistMode" value="video_only">
-                                <label for="plModeVideo">仅视频</label>
-                            </div>
-                            <div class="radio-option">
-                                <input type="radio" id="plModeEbook" name="playlistMode" value="subtitle_ebook">
-                                <label for="plModeEbook">字幕电子书</label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div id="playlistQualityRow" class="playlist-ctrl-row">
-                        <label for="playlistQuality" class="playlist-ctrl-label">清晰度</label>
-                        <select id="playlistQuality" class="playlist-select">
-                            <option value="best" selected>自动最高 (推荐)</option>
-                            <option value="height<=1080">1080p</option>
-                            <option value="height<=720">720p</option>
-                            <option value="height<=480">480p</option>
-                        </select>
-                    </div>
-
-                    <div id="playlistMediaExtraRow" class="playlist-ctrl-row playlist-format-row">
-                        <span class="playlist-ctrl-label">附加选项</span>
-                        <label class="playlist-check"><input type="checkbox" id="playlistAlsoAudio"> 同时另存纯音频 <small>(audio 子目录)</small></label>
-                        <label class="playlist-check"><input type="checkbox" id="playlistWithSubs"> 同时下载字幕</label>
-                    </div>
-
-                    <p id="playlistAudioHint" class="playlist-hint" style="display: none;">将批量提取所选分集的最高品质音频，并归档到剧集同名子文件夹。</p>
-
-                    <div id="playlistSubLangRow" class="playlist-ctrl-row" style="display: none;">
-                        <label for="playlistSubLang" class="playlist-ctrl-label">字幕语言</label>
-                        <select id="playlistSubLang" class="playlist-select">
-                            <option value="en.*" selected>英语 (en.*)</option>
-                            <option value="zh.*,zh-Hans,zh-Hant">中文 (zh.*)</option>
-                            <option value="en.*,zh.*">英语 + 中文</option>
-                            <option value="all">全部可用字幕</option>
-                        </select>
-                    </div>
-
-                    <div id="playlistEbookFormatRow" class="playlist-ctrl-row playlist-format-row" style="display: none;">
-                        <span class="playlist-ctrl-label">输出格式</span>
-                        <label class="playlist-check"><input type="checkbox" id="ebookFmtEpub" checked> EPUB <small>(微信读书推荐)</small></label>
-                        <label class="playlist-check"><input type="checkbox" id="ebookFmtMd"> Markdown <small>(.md)</small></label>
-                        <label class="playlist-check"><input type="checkbox" id="playlistAutoSubs"> 包含自动字幕</label>
-                    </div>
-                </div>
-                <button type="button" class="btn btn-primary playlist-action-btn" id="playlistEbookBtn" onclick="startPlaylistDownload()">
-                    <span class="btn-label">批量下载所选分集（视频 + 音频）</span>
-                </button>
             </section>
 
             <div class="form" id="singleVideoForm">
@@ -164,6 +103,10 @@
                             <label for="audio">仅音频</label>
                         </div>
                         <div class="radio-option">
+                            <input type="radio" id="subtitlesMode" name="downloadMode" value="subtitles">
+                            <label for="subtitlesMode">仅字幕</label>
+                        </div>
+                        <div class="radio-option" id="thumbnailModeOption">
                             <input type="radio" id="thumbnail" name="downloadMode" value="thumbnail">
                             <label for="thumbnail">仅封面</label>
                         </div>
@@ -186,7 +129,26 @@
                         <select id="subtitles">
                             <option value="">粘贴链接后自动检测字幕</option>
                         </select>
-                        <button type="button" class="link-btn subtitle-btn" id="downloadSubtitleBtn" onclick="downloadSubtitles()" disabled title="请先粘贴并解析包含字幕的视频链接">只下载字幕</button>
+                    </div>
+                    <div id="subtitleFormatBox" class="subtitle-format-box" style="display: none;">
+                        <div class="format-pills" role="group" aria-label="字幕输出格式">
+                            <label class="format-pill">
+                                <input type="checkbox" id="subFmtSrt" checked>
+                                <span>SRT 字幕</span>
+                            </label>
+                            <label class="format-pill">
+                                <input type="checkbox" id="subFmtEpub" checked>
+                                <span>EPUB 电子书</span>
+                            </label>
+                            <label class="format-pill">
+                                <input type="checkbox" id="subFmtMd">
+                                <span>Markdown</span>
+                            </label>
+                        </div>
+                        <label class="playlist-check subtitle-auto-check">
+                            <input type="checkbox" id="playlistAutoSubs">
+                            <span>包含自动字幕 <small>(无官方字幕时自动回退)</small></span>
+                        </label>
                     </div>
                 </div>
 
@@ -202,15 +164,19 @@
                 <details class="more-options">
                     <summary>更多选项</summary>
                     <div class="settings-group">
-                        <label class="switch">
+                        <label class="switch" id="playlistAlsoAudioSwitch" style="display: none;">
+                            <input type="checkbox" id="playlistAlsoAudio">
+                            <span>同时另存纯音频<small>单独提取音频保存到 audio 子目录</small></span>
+                        </label>
+                        <label class="switch" id="fastStartSwitch">
                             <input type="checkbox" id="fastStartToggle" checked>
                             <span>快速开始<small id="fastStartHint" class="fast-start-hint">跳过第二次检测，解析后直接下载</small></span>
                         </label>
-                        <label class="switch">
+                        <label class="switch" id="thumbnailSwitch">
                             <input type="checkbox" id="thumbnailToggle">
                             <span>同时保存封面图</span>
                         </label>
-                        <label class="switch">
+                        <label class="switch" id="metaSwitch">
                             <input type="checkbox" id="metaToggle">
                             <span>生成元数据文件<small>meta.json</small></span>
                         </label>

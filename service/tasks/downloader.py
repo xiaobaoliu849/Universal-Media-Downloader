@@ -2653,18 +2653,23 @@ def _execute_playlist_ebook_download(manager: Any, task: Task):
         return
 
     # Verify at least one subtitle file was downloaded
-    sub_files = list(subs_dir.glob('*.ttml')) + list(subs_dir.glob('*.srt')) + list(subs_dir.glob('*.vtt'))
+    sub_files = sorted(list(subs_dir.glob('*.ttml')) + list(subs_dir.glob('*.srt')) + list(subs_dir.glob('*.vtt')))
     if not sub_files:
         raise RuntimeError(f'未能下载到任何字幕文件（语言过滤: {sub_langs_arg}）。请检查该视频是否有对应语言字幕。')
 
-    manager._update_task(task, status='merging', stage='build_ebook', progress=88.0)
-    task.log.append(f'[ebook] 共获取 {len(sub_files)} 个字幕文件，正在生成电子书 ({", ".join(ebook_formats)})...')
+    want_epub = 'epub' in ebook_formats
+    want_md = 'md' in ebook_formats or 'markdown' in ebook_formats
+    want_ebook = want_epub or want_md
 
     primary_output: Optional[Path] = None
     author = task.uploader or 'BBC iPlayer / Universal Media Downloader'
     include_gold_glossary = 'the gold' in book_title.lower()
 
-    if 'epub' in ebook_formats:
+    if want_ebook:
+        manager._update_task(task, status='merging', stage='build_ebook', progress=88.0)
+        task.log.append(f'[ebook] 共获取 {len(sub_files)} 个字幕文件，正在生成电子书 ({", ".join(ebook_formats)})...')
+
+    if want_epub:
         epub_path = out_root / f'{safe_book}.epub'
         stats = build_epub(
             subs_dir=subs_dir,
@@ -2677,7 +2682,7 @@ def _execute_playlist_ebook_download(manager: Any, task: Task):
         primary_output = epub_path
         task.log.append(f"[ebook] EPUB 生成成功: {epub_path.name} ({stats['episodes']} 集, ~{stats['total_words']:,} 词)")
 
-    if 'md' in ebook_formats or 'markdown' in ebook_formats:
+    if want_md:
         md_path = out_root / f'{safe_book}.md'
         md_stats = build_markdown(
             subs_dir=subs_dir,
@@ -2689,6 +2694,11 @@ def _execute_playlist_ebook_download(manager: Any, task: Task):
             primary_output = md_path
         task.log.append(f"[ebook] Markdown 生成成功: {md_path.name} ({md_stats['episodes']} 集)")
 
+    if primary_output is None:
+        srt_files = sorted(subs_dir.glob('*.srt'))
+        primary_output = srt_files[0] if srt_files else sub_files[0]
+        task.log.append(f"[ebook] 字幕下载完成: 共 {len(srt_files) or len(sub_files)} 个字幕文件 -> {subs_dir}")
+
     update_fields: Dict[str, Any] = {
         'status': 'finished',
         'stage': 'finished',
@@ -2697,7 +2707,8 @@ def _execute_playlist_ebook_download(manager: Any, task: Task):
     }
     if failed_items:
         update_fields['partial_success'] = True
-        update_fields['warning_message'] = f'有 {len(failed_items)} 集字幕下载失败，其余 {succeeded} 集已成功生成电子书。'
+        suffix = '已成功生成电子书' if want_ebook else '字幕已成功下载'
+        update_fields['warning_message'] = f'有 {len(failed_items)} 集字幕下载失败，其余 {succeeded} 集{suffix}。'
 
     manager._update_task(task, **update_fields)
 

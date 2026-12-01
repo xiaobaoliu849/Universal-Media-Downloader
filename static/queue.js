@@ -176,7 +176,9 @@
         row.querySelector('.q-status').textContent = (status === 'merging' && t.mode === 'subtitle_ebook')
             ? '生成电子书中'
             : (STATUS_LABEL[status] || status);
-        row.querySelector('.q-mode').textContent = MODE_LABEL[t.mode] || '';
+        row.querySelector('.q-mode').textContent = (
+            t.mode === 'subtitle_ebook' && Array.isArray(t.ebook_formats) && t.ebook_formats.length === 1 && t.ebook_formats[0] === 'srt'
+        ) ? '仅字幕' : (MODE_LABEL[t.mode] || '');
         row.querySelector('.q-quality').textContent = formatQuality(t);
 
         let detail = '';
