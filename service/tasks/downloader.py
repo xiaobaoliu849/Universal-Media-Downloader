@@ -7,13 +7,15 @@ import logging
 import subprocess
 import traceback
 import shutil
-from typing import Dict, List, Any, Optional
+import concurrent.futures
+from typing import Dict, List, Any, Optional, Tuple
 from urllib.parse import urlparse, urlunparse
 from pathlib import Path
 
 from .models import Task
 from ..utils.errors import classify_error
 from ..utils.subtitles import normalize_srt_inplace
+from ..utils.subs_to_epub import build_epub, build_markdown
 from ..utils.dependencies import CREATE_NO_WINDOW
 from ..utils.isaac64 import decrypt_channel_video
 from ..utils.douyin import is_douyin_url, parse_douyin_info, USER_AGENT
@@ -456,6 +458,12 @@ def _with_plugin_dir_args(args: List[str]) -> List[str]:
 def execute_download(manager: Any, task: Task):
     """Core download logic extracted from tasks.py with full parity"""
     task.attempts += 1
+
+    # Playlist / Series Subtitles -> eBook (EPUB / Markdown)
+    if getattr(task, 'mode', '') == 'subtitle_ebook':
+        _execute_playlist_ebook_download(manager, task)
+        return
+
     info = None
 
     # Decision: skip probe?
@@ -2288,3 +2296,349 @@ def _write_meta_file(manager: Any, task: Task, file_path: str, suffix_applied: b
 
     except Exception as me:
         task.log.append(f"[meta] 元数据写入失败: {me}")
+
+
+# --------- Playlist / Series Probe & Batch Subtitle -> eBook ---------
+
+def is_likely_playlist_url(url: str) -> bool:
+    """Fast heuristic for URLs that unambiguously represent a series or playlist."""
+    low = (url or '').strip().lower()
+    if not low:
+        return False
+    markers = (
+        'bbc.co.uk/iplayer/episodes/',
+        'youtube.com/playlist',
+        'youtu.be/playlist',
+        'bilibili.com/medialist/',
+        'bilibili.com/bangumi/play/ss',
+    )
+    return any(m in low for m in markers)
+
+
+def _parse_playlist_entry_season_ep(raw_title: str, fallback_index: int) -> Tuple[Optional[int], Optional[int], str]:
+    """Extract (season, episode, clean_title) from BBC/YouTube episode titles."""
+    t = (raw_title or '').strip()
+    if not t:
+        return None, fallback_index, f"Episode {fallback_index}"
+
+    # e.g. "Series 1: 6. I'll Be Remembered" or "Series 2: Episode 1" or "Season 1: 2. Title"
+    m = re.match(
+        r"^(?:Series|Season)\s+(\d+)\s*[:\-–]\s*(?:Episode\s+)?(\d+)(?:\s*[.:–\-]\s*(.*))?$",
+        t,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        season = int(m.group(1))
+        ep = int(m.group(2))
+        ep_title = (m.group(3) or '').strip() or f"Episode {ep}"
+        return season, ep, ep_title
+
+    # e.g. "S01E02 - Title" or "S1E2 Title"
+    m2 = re.match(r"^S(\d{1,2})E(\d{1,3})\s*[:\-–.]?\s*(.*)$", t, flags=re.IGNORECASE)
+    if m2:
+        season = int(m2.group(1))
+        ep = int(m2.group(2))
+        ep_title = (m2.group(3) or '').strip() or f"Episode {ep}"
+        return season, ep, ep_title
+
+    # e.g. "Episode 3: Something"
+    m3 = re.match(r"^Episode\s+(\d+)\s*[:\-–.]?\s*(.*)$", t, flags=re.IGNORECASE)
+    if m3:
+        ep = int(m3.group(1))
+        ep_title = (m3.group(2) or '').strip() or f"Episode {ep}"
+        return 1, ep, ep_title
+
+    return None, None, t
+
+
+def probe_playlist(manager: Any, url: str) -> Optional[Dict[str, Any]]:
+    """Probe a playlist or TV series page quickly via yt-dlp --flat-playlist."""
+    import config
+
+    args = [
+        str(manager.ytdlp_path),
+        '--flat-playlist',
+        '--dump-single-json',
+        '--no-warnings',
+        '--socket-timeout', '20',
+    ]
+    args = _with_plugin_dir_args(args)
+
+    proxy_url = getattr(config, 'PROXY_URL', None)
+    if proxy_url and _is_proxy_alive(proxy_url):
+        args += ['--proxy', proxy_url]
+
+    args.append(url)
+    logger.info(f"[PLAYLIST_PROBE] 探测播放列表: {url}")
+
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=45,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(f"[PLAYLIST_PROBE] 探测超时: {url}")
+        return None
+    except Exception as e:
+        logger.warning(f"[PLAYLIST_PROBE] 探测异常: {e}")
+        return None
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        logger.warning(f"[PLAYLIST_PROBE] 返回码 {proc.returncode}: {(proc.stderr or '')[:300]}")
+        return None
+
+    try:
+        data = json.loads(proc.stdout)
+    except Exception as e:
+        logger.warning(f"[PLAYLIST_PROBE] JSON 解析失败: {e}")
+        return None
+
+    raw_entries = data.get('entries')
+    if not isinstance(raw_entries, list) or len(raw_entries) == 0:
+        return None
+
+    entries: List[Dict[str, Any]] = []
+    seasons_set = set()
+    has_season_info = False
+
+    for idx, item in enumerate(raw_entries, start=1):
+        if not isinstance(item, dict):
+            continue
+        eid = str(item.get('id') or f'ep{idx}')
+        raw_title = str(item.get('title') or f'Episode {idx}').strip()
+        eurl = item.get('url') or item.get('webpage_url') or ''
+        if eurl and not str(eurl).startswith('http'):
+            # Reconstruct YouTube / BBC relative URLs if needed
+            if 'youtube' in (data.get('extractor') or '').lower():
+                eurl = f'https://www.youtube.com/watch?v={eurl}'
+            elif 'bbc' in (data.get('extractor') or '').lower():
+                eurl = f'https://www.bbc.co.uk/iplayer/episode/{eurl}'
+        if not eurl:
+            continue
+
+        season, ep_num, clean_title = _parse_playlist_entry_season_ep(raw_title, idx)
+        if season is not None:
+            has_season_info = True
+            seasons_set.add(season)
+
+        entries.append({
+            'index': idx,
+            'id': eid,
+            'title': clean_title,
+            'raw_title': raw_title,
+            'url': str(eurl),
+            'season': season,
+            'episode': ep_num,
+            'duration': item.get('duration'),
+        })
+
+    if not entries:
+        return None
+
+    # Sort chronologically when season/episode numbers are detected (BBC lists newest first)
+    if has_season_info:
+        entries.sort(key=lambda e: (e['season'] or 999, e['episode'] or 999, e['index']))
+        for new_idx, e in enumerate(entries, start=1):
+            e['index'] = new_idx
+
+    # Pick thumbnail if available
+    thumb = data.get('thumbnail')
+    if not thumb and isinstance(data.get('thumbnails'), list) and data['thumbnails']:
+        thumb = data['thumbnails'][-1].get('url')
+
+    return {
+        'is_playlist': True,
+        'title': data.get('title') or 'Playlist',
+        'uploader': data.get('uploader') or data.get('channel') or data.get('extractor_key') or 'Playlist',
+        'extractor': data.get('extractor_key') or data.get('extractor') or 'playlist',
+        'webpage_url': data.get('webpage_url') or url,
+        'thumbnail': thumb,
+        'seasons': sorted(seasons_set),
+        'entries': entries,
+        'entry_count': len(entries),
+        'formats': [],
+        'quality_pairs': {},
+        'subtitles': [],
+        'auto_subtitles': [],
+    }
+
+
+def _execute_playlist_ebook_download(manager: Any, task: Task):
+    """Download subtitles concurrently for selected playlist episodes and build EPUB / Markdown."""
+    import config
+
+    items = list(getattr(task, 'playlist_items', None) or [])
+    book_title = (getattr(task, 'ebook_title', None) or task.title or 'Subtitles_eBook').strip()
+    safe_book = _safe_filename(book_title) or 'Subtitles_eBook'
+    ebook_formats = [f.lower() for f in (getattr(task, 'ebook_formats', None) or ['epub'])]
+    if not ebook_formats:
+        ebook_formats = ['epub']
+    sub_langs = list(task.subtitles or ['en.*'])
+    sub_langs_arg = ','.join(sub_langs)
+
+    manager._update_task(task, status='downloading', stage='download_subtitles', title=book_title, progress=2.0)
+
+    # If no explicit items were passed, probe the playlist URL now
+    if not items and task.url:
+        task.log.append(f'[ebook] 正在解析剧集列表: {task.url}')
+        pl = probe_playlist(manager, task.url)
+        if not pl or not pl.get('entries'):
+            raise RuntimeError('未能解析到剧集/播放列表中的分集')
+        items = pl['entries']
+        if not getattr(task, 'ebook_title', None):
+            book_title = pl.get('title') or book_title
+            safe_book = _safe_filename(book_title) or 'Subtitles_eBook'
+            manager._update_task(task, title=book_title)
+
+    if not items:
+        raise RuntimeError('未选择任何剧集')
+
+    out_root = Path(manager.download_dir) / safe_book
+    subs_dir = out_root / 'subs'
+    subs_dir.mkdir(parents=True, exist_ok=True)
+
+    total = len(items)
+    task.log.append(f'[ebook] 开始批量下载 {total} 集字幕 (语言: {sub_langs_arg}) -> {subs_dir}')
+
+    proxy_url = getattr(config, 'PROXY_URL', None)
+    use_proxy = bool(proxy_url and _is_proxy_alive(proxy_url))
+
+    def _download_one(idx_item: Tuple[int, Dict[str, Any]]) -> Tuple[str, bool, str]:
+        idx, item = idx_item
+        if task.canceled:
+            return (item.get('title') or f'Ep{idx}', False, 'canceled')
+
+        ep_url = item.get('url') or ''
+        eid = _safe_filename(str(item.get('id') or f'ep{idx}'))
+        ep_title = _safe_filename(str(item.get('title') or f'Episode {idx}'))
+        season = item.get('season')
+        ep_num = item.get('episode')
+
+        if season is not None and ep_num is not None:
+            prefix = f"S{int(season):02d}E{int(ep_num):02d} - {ep_title}"
+        else:
+            prefix = f"{idx:02d} - {ep_title}"
+
+        out_tmpl = str(subs_dir / f"{prefix} [{eid}].%(ext)s")
+        cmd = [
+            str(manager.ytdlp_path),
+            '--skip-download',
+            '--write-subs',
+            '--sub-langs', sub_langs_arg,
+            '-k',
+            '--convert-subs', 'srt',
+            '--no-warnings',
+            '--socket-timeout', '25',
+            '-o', out_tmpl,
+        ]
+        if getattr(task, 'auto_subtitles', False):
+            cmd.append('--write-auto-subs')
+        cmd = _with_plugin_dir_args(cmd)
+        if use_proxy and proxy_url:
+            cmd += ['--proxy', proxy_url]
+
+        cookie_file = _select_cookie_file(ep_url, manager.cookies_file)
+        if cookie_file and _cookiefile_has_site_cookie(cookie_file, ep_url):
+            cmd += ['--cookies', cookie_file]
+
+        cmd.append(ep_url)
+
+        try:
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                timeout=120,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            if res.returncode == 0:
+                return (prefix, True, 'OK')
+            err_tail = (res.stderr or res.stdout or '').strip()[-180:]
+            return (prefix, False, err_tail or f'exit {res.returncode}')
+        except Exception as e:
+            return (prefix, False, str(e))
+
+    completed = 0
+    succeeded = 0
+    failed_items: List[str] = []
+
+    max_workers = min(4, max(1, total))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(_download_one, (i, it)) for i, it in enumerate(items, start=1)]
+        for fut in concurrent.futures.as_completed(futures):
+            if task.canceled:
+                executor.shutdown(wait=False, cancel_futures=True)
+                manager._update_task(task, status='canceled', stage='canceled')
+                return
+            label, ok, detail = fut.result()
+            completed += 1
+            if ok:
+                succeeded += 1
+                task.log.append(f'[ebook] ({completed}/{total}) 字幕完成: {label}')
+            else:
+                failed_items.append(f'{label}: {detail}')
+                task.log.append(f'[ebook] ({completed}/{total}) 字幕失败: {label} ({detail})')
+
+            pct = 5.0 + (completed / total) * 80.0
+            manager._update_task(task, progress=round(pct, 1), stage=f'subtitles_{completed}_of_{total}')
+
+    if task.canceled:
+        manager._update_task(task, status='canceled', stage='canceled')
+        return
+
+    # Verify at least one subtitle file was downloaded
+    sub_files = list(subs_dir.glob('*.ttml')) + list(subs_dir.glob('*.srt')) + list(subs_dir.glob('*.vtt'))
+    if not sub_files:
+        raise RuntimeError(f'未能下载到任何字幕文件（语言过滤: {sub_langs_arg}）。请检查该视频是否有对应语言字幕。')
+
+    manager._update_task(task, status='merging', stage='build_ebook', progress=88.0)
+    task.log.append(f'[ebook] 共获取 {len(sub_files)} 个字幕文件，正在生成电子书 ({", ".join(ebook_formats)})...')
+
+    primary_output: Optional[Path] = None
+    author = task.uploader or 'BBC iPlayer / Universal Media Downloader'
+    include_gold_glossary = 'the gold' in book_title.lower()
+
+    if 'epub' in ebook_formats:
+        epub_path = out_root / f'{safe_book}.epub'
+        stats = build_epub(
+            subs_dir=subs_dir,
+            output_epub=epub_path,
+            title=book_title,
+            subtitle='Reading Edition (WeChat Read Friendly)',
+            author=author,
+            include_gold_glossary=include_gold_glossary,
+        )
+        primary_output = epub_path
+        task.log.append(f"[ebook] EPUB 生成成功: {epub_path.name} ({stats['episodes']} 集, ~{stats['total_words']:,} 词)")
+
+    if 'md' in ebook_formats or 'markdown' in ebook_formats:
+        md_path = out_root / f'{safe_book}.md'
+        md_stats = build_markdown(
+            subs_dir=subs_dir,
+            output_md=md_path,
+            title=book_title,
+            subtitle='Reading Edition',
+        )
+        if primary_output is None:
+            primary_output = md_path
+        task.log.append(f"[ebook] Markdown 生成成功: {md_path.name} ({md_stats['episodes']} 集)")
+
+    update_fields: Dict[str, Any] = {
+        'status': 'finished',
+        'stage': 'finished',
+        'progress': 100.0,
+        'file_path': str(primary_output) if primary_output else str(subs_dir),
+    }
+    if failed_items:
+        update_fields['partial_success'] = True
+        update_fields['warning_message'] = f'有 {len(failed_items)} 集字幕下载失败，其余 {succeeded} 集已成功生成电子书。'
+
+    manager._update_task(task, **update_fields)
+

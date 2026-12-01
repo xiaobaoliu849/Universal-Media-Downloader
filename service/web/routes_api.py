@@ -187,8 +187,20 @@ def api_info():
 
     # 3. 未命中缓存且无并发请求，创建新的 In-flight 探测任务
     inf = _create_inflight(url)
-    from service.tasks.downloader import _probe_info
+    from service.tasks.downloader import _probe_info, is_likely_playlist_url, probe_playlist
     from service.tasks.models import Task
+
+    # 剧集 / 播放列表快速探测（如 BBC iPlayer 系列页、YouTube 播放列表）
+    if is_likely_playlist_url(url):
+        try:
+            pl_info = probe_playlist(tm, url)
+            if pl_info and pl_info.get('is_playlist'):
+                info_lru_cache.set(url, pl_info)
+                inf.result = pl_info
+                _publish_and_cleanup_inflight(url, inf)
+                return jsonify(pl_info)
+        except Exception as pe:
+            logger.warning(f"[API_INFO] 播放列表快速探测失败，将回退单集探测: {pe}")
 
     # 临时创建一个 Task 对象用于探测
     temp_task = Task(id='temp-probe', url=url)
@@ -574,5 +586,67 @@ def api_choose_download_dir():
         })
     else:
         return jsonify({'success': False, 'canceled': True})
+
+
+@api_bp.route('/playlist_info', methods=['POST'])
+def api_playlist_info():
+    """显式探测播放列表 / 剧集页面"""
+    tm = get_task_manager()
+    if not tm:
+        return jsonify({'error': 'Task manager not initialized'}), 500
+    data = _safe_get_json(request)
+    url = _sanitize_url(data.get('url'))
+    if not url or not validate_url(url):
+        return jsonify({'error': 'Invalid URL'}), 400
+
+    from service.tasks.downloader import probe_playlist
+    pl_info = probe_playlist(tm, url)
+    if not pl_info:
+        return jsonify({'error': '未检测到可解析的播放列表或剧集'}), 404
+    info_lru_cache.set(url, pl_info)
+    return jsonify(pl_info)
+
+
+@api_bp.route('/playlist_ebook', methods=['POST'])
+def api_playlist_ebook():
+    """创建批量下载字幕并生成 EPUB/Markdown 电子书的任务"""
+    tm = get_task_manager()
+    if not tm:
+        return jsonify({'error': 'Task manager not initialized'}), 500
+
+    data = _safe_get_json(request)
+    url = _sanitize_url(data.get('url') or '')
+    items = data.get('items') or []
+    if not isinstance(items, list) or len(items) == 0:
+        return jsonify({'error': '请至少选择 1 集再开始下载'}), 400
+
+    title = (data.get('title') or 'Subtitles eBook').strip()
+    uploader = (data.get('uploader') or 'BBC iPlayer').strip()
+    sub_langs = data.get('sub_langs') or ['en.*']
+    if isinstance(sub_langs, str):
+        sub_langs = [s.strip() for s in sub_langs.split(',') if s.strip()] or ['en.*']
+    ebook_formats = data.get('ebook_formats') or ['epub']
+    if isinstance(ebook_formats, str):
+        ebook_formats = [ebook_formats]
+    auto_subtitles = bool(data.get('auto_subtitles', False))
+    thumbnail = data.get('thumbnail')
+
+    task = tm.add_task(
+        url=url or (items[0].get('url') if isinstance(items[0], dict) else ''),
+        mode='subtitle_ebook',
+        quality='best',
+        title=title,
+        uploader=uploader,
+        thumbnail=thumbnail,
+        subtitles=sub_langs,
+        auto_subtitles=auto_subtitles,
+        subtitles_only=True,
+        playlist_items=items,
+        ebook_formats=ebook_formats,
+        ebook_title=title,
+        skip_probe=True,
+    )
+    return jsonify({'task_id': task.id, 'task': task.to_dict()})
+
 
 

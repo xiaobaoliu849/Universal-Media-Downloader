@@ -43,6 +43,11 @@ class Task:
     subtitles_only: bool = False
     subtitles: List[str] = field(default_factory=list)
     auto_subtitles: bool = False # Added
+
+    # 播放列表 / 字幕电子书
+    playlist_items: List[Dict[str, Any]] = field(default_factory=list)
+    ebook_formats: List[str] = field(default_factory=list)
+    ebook_title: Optional[str] = None
     
     # 资源元数据 (Video Info)
     title: Optional[str] = None
