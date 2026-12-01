@@ -343,7 +343,7 @@ let probeStatusTimer = null;
 function showProbeStatus(url) {
     const banner = document.getElementById('probeStatusBanner');
     const textEl = document.getElementById('probeStatusText');
-    const dlBtn = document.getElementById('downloadBtn');
+    const dlBtn = document.getElementById('mainDownloadBtn');
     const dlLabel = dlBtn ? dlBtn.querySelector('.btn-label') : null;
     const low = (url || '').toLowerCase();
     const isBbcSingle = low.includes('bbc.co.uk/iplayer/episode/');
@@ -387,7 +387,7 @@ function hideProbeStatus() {
     }
     const banner = document.getElementById('probeStatusBanner');
     if (banner) banner.style.display = 'none';
-    const dlBtn = document.getElementById('downloadBtn');
+    const dlBtn = document.getElementById('mainDownloadBtn');
     const dlLabel = dlBtn ? dlBtn.querySelector('.btn-label') : null;
     if (dlBtn) {
         dlBtn.disabled = false;
@@ -1466,14 +1466,23 @@ function updateSeriesSwitchBar(seriesUrl) {
     }
     bar.style.display = 'flex';
     btn.onclick = () => {
-        const input = document.getElementById('videoUrl');
-        if (input) {
-            input.value = seriesUrl;
-            updateClearButtonVisibility();
+        try {
+            if (isFetchingInfo) {
+                window.showToast && window.showToast('正在解析中，请稍候再试', 'info');
+                return;
+            }
+            const input = document.getElementById('videoUrl');
+            if (input) input.value = seriesUrl;
+            const clearBtn = document.getElementById('clearUrlBtn');
+            if (clearBtn) clearBtn.style.display = 'flex';
+            bar.style.display = 'none';
+            lastFetchedUrl = '';
+            currentVideoInfo = null;
+            fetchVideoInfo(seriesUrl);
+        } catch (e) {
+            console.error('切换整季剧集失败:', e);
+            window.showToast && window.showToast('切换整季剧集失败: ' + (e.message || e), 'error');
         }
-        bar.style.display = 'none';
-        lastFetchedUrl = '';
-        fetchVideoInfo(seriesUrl);
     };
 }
 
